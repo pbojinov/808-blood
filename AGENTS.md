@@ -13,6 +13,19 @@ Specifically:
 - **Shared Core & JSON Compatibility**: Keep sequencer logic in `src/core.blood`. JSON pattern export/import must remain compatible across native and web (treat any new optional fields like `accentLevel` with sensible defaults when importing older files).
 - **Synced Assets**: Keep `native/assets/title.png` and `web/title.png` identical, and ensure `scripts/stamp-web.mjs` fingerprints all active web pages and assets.
 
-## 2. Verification Before Finishing
+## 2. Dual Web Deployment (GitHub Pages + Cloudflare Worker — Mandatory)
+Whenever web changes are pushed to `main`, **deploy to BOTH hosting targets**:
+1. **GitHub Pages** (`https://pbojinov.github.io/808-blood/`): deploys automatically via `.github/workflows/build.yml` on push to `main`.
+2. **Cloudflare Worker (`808-blood` → `https://808.petarbojinov.com/`)**:
+   - If `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN` are configured in GitHub Actions, `deploy-cloudflare` runs automatically.
+   - Otherwise (if `deploy-cloudflare` is skipped in CI), deploy manually right after the `Build and publish` run succeeds:
+     ```sh
+     rm -rf dist/web && gh run download <RUN_ID> -n web-static-assets -D dist/web
+     npx --yes wrangler@4.151.1 deploy
+     ```
+     *(Or if local `wasm32` Clang/LLD is installed, run `./scripts/build.sh && node scripts/stamp-web.mjs && npx --yes wrangler@4.151.1 deploy`.)*
+   - Verify both `https://808.petarbojinov.com/` and `https://808.petarbojinov.com/grid` return HTTP 200 with the latest assets.
+
+## 3. Verification Before Finishing
 - **Native**: `./scripts/build-native.sh`, `(cd native && blood check && blood test)`, `"dist/808 BLOOD.app/Contents/MacOS/808-blood" --self-test`, and inspect headless previews (`--headless-render` and `--grid-panel --headless-render`).
 - **Web**: `node --check web/app.mjs`, `node --check scripts/stamp-web.mjs`, test locally or via CI (`./scripts/build.sh` when `wasm32` Clang/LLD is available), and visually verify both Console and Grid views.
