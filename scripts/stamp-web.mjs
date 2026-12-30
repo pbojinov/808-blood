@@ -16,11 +16,17 @@ async function fingerprint(file, contents = undefined) {
 }
 
 const wasmFile = await fingerprint('drum.wasm');
+const titleFile = await fingerprint('title.png');
+const cssFile = await fingerprint('hardware.css');
 const source = await readFile(join(output, 'app.mjs'), 'utf8');
 const moduleFile = await fingerprint('app.mjs', source.replace("fetch('drum.wasm')", `fetch('${wasmFile}')`));
-for (const [page, stylesheet] of [['index.html', 'hardware.css'], ['grid.html', 'style.css'], ['hardware.html', 'hardware.css']]) {
-  const cssFile = await fingerprint(stylesheet);
+
+for (const page of ['index.html', 'grid.html', 'hardware.html']) {
   const path = join(output, page);
   const html = await readFile(path, 'utf8');
-  await writeFile(path, html.replace(`href="${stylesheet}"`, `href="${cssFile}"`).replace('src="app.mjs"', `src="${moduleFile}"`));
+  const stamped = html
+    .replace('href="hardware.css"', `href="${cssFile}"`)
+    .replace('src="title.png"', `src="${titleFile}"`)
+    .replace('src="app.mjs"', `src="${moduleFile}"`);
+  await writeFile(path, stamped);
 }
