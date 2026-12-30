@@ -20,7 +20,7 @@ function validate(data) {
 try { const saved=localStorage.getItem(storageKey); if(saved) state=validate(JSON.parse(saved)); } catch {}
 const persist = ()=>{try{localStorage.setItem(storageKey,JSON.stringify(state));}catch{}};
 const bank = ()=>state.banks[state.bank];
-let engine, context, master, buffers, playing=false, starting=false, timer, step=0, nextTime=0, playhead=-1;
+let engine, context, master, buffers, playing=false, starting=false, transportGeneration=0, timer, step=0, nextTime=0, playhead=-1;
 let scheduled=[], active=new Set(), hat=null;
 const stepButtons=[];
 function textButton(text, label, handler, cls='') {
@@ -42,7 +42,7 @@ function draw() {
     if(i===16){const label=document.createElement('span');label.className='voice';label.textContent=name;row.append(label,...Array.from({length:4},()=>document.createElement('span')));}
     else {
       row.append(textButton(name,'Audition '+name,async()=>{try{await audioReady();trigger(i,context.currentTime,0);}catch(e){report(e.message);}},'voice'));
-      for(const [key,label] of [['muted','Mute'],['solo','Solo']]) {const b=textButton(label[0],label+' '+name,()=>{state[key][i]=!state[key][i];persist();draw();},key==='muted'?'mute':'solo');b.classList.toggle('active',state[key][i]);b.setAttribute('aria-pressed',String(state[key][i]));row.append(b);}
+      for(const [key,label] of [['muted','Mute'],['solo','Solo']]) {const b=textButton(label[0],label+' '+name,()=>{state[key][i]=!state[key][i];persist();b.classList.toggle('active',state[key][i]);b.setAttribute('aria-pressed',String(state[key][i]));},key==='muted'?'mute':'solo');b.classList.toggle('active',state[key][i]);b.setAttribute('aria-pressed',String(state[key][i]));row.append(b);}
       row.append(slider(i,'levels',0,100),slider(i,'pitch',-12,12));
     }
     const buttons=[];
@@ -92,10 +92,10 @@ function schedule(){
 }
 function animate(){if(playing){while(scheduled.length&&scheduled[0].time<=context.currentTime){playhead=scheduled.shift().step;updateSteps();}}requestAnimationFrame(animate);}
 async function play(){
-  if(!engine||playing||starting)return;starting=true;
-  try{await audioReady();if(!starting)return;playing=true;step=0;nextTime=context.currentTime+0.06;scheduled=[];timer=setInterval(schedule,25);schedule();$('play').textContent='❚❚ Stop';report('Playing');}catch(e){report(e.message);}finally{starting=false;}
+  if(!engine||playing||starting)return;starting=true;const generation=++transportGeneration;
+  try{await audioReady();if(generation!==transportGeneration)return;playing=true;step=0;nextTime=context.currentTime+0.06;scheduled=[];timer=setInterval(schedule,25);schedule();$('play').textContent='❚❚ Stop';report('Playing');}catch(e){if(generation===transportGeneration)report(e.message);}finally{if(generation===transportGeneration)starting=false;}
 }
-function stop(){starting=false;playing=false;clearInterval(timer);scheduled=[];playhead=-1;for(const src of active){try{src.stop();}catch{}}hat=null;$('play').textContent='▶ Play';report(engine?'Ready':'Engine unavailable');updateSteps();}
+function stop(){transportGeneration++;starting=false;playing=false;clearInterval(timer);scheduled=[];playhead=-1;for(const src of active){try{src.stop();}catch{}}hat=null;$('play').textContent='▶ Play';report(engine?'Ready':'Engine unavailable');updateSteps();}
 $('play').onclick=()=>playing||starting?stop():play();$('stop').onclick=stop;
 for(const [id,key] of [['tempo','bpm'],['swing','swing'],['master','master']])$(id).oninput=()=>{state[key]=Number($(id).value);$(id+'Out').value=state[key]+(id==='tempo'?' BPM':'%');if(master)master.gain.value=state.master/100;persist();};
 $('length').onchange=()=>{bank().length=Number($('length').value);step%=bank().length;persist();updateSteps();};
