@@ -2,6 +2,7 @@ namespace studio
 
 extern service NativeAudio {
     fn mode() -> u32 = "blood808_mode"
+    fn panel() -> u32 = "blood808_panel"
     fn validate() -> u32 = "blood808_validate"
     fn open() -> u32 = "blood808_open"
     fn hit(voice: u32, level: f64, semitones: f64) -> u32 = "blood808_hit"
@@ -21,7 +22,7 @@ const VOICES: [str; 16] = [
 
 @derive(Copy, Eq)
 enum Msg {
-    Play, Stop, Starter, Clear, ExportFile, ImportFile, Bank(u64), Length(u32), Tempo(f32), Swing(f32), Master(f32),
+    Play, Stop, Starter, Clear, ExportFile, ImportFile, Panel, SelectVoice(u64), Bank(u64), Length(u32), Tempo(f32), Swing(f32), Master(f32),
     Hit(u64), Step { voice: u64, step: u32 }, Mute(u64), Solo(u64),
     Level { voice: u64, value: f32 }, Pitch { voice: u64, value: f32 },
 }
@@ -53,6 +54,8 @@ struct State {
     dirty: bool = false
     file_action: u32 = 0u32
     file_status: u32 = 0u32
+    hardware: bool = false
+    selected_voice: u64 = 0u64
 }
 
 fn starter(mut s: State) {
@@ -76,6 +79,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Stop => { s.playing = false; s.playhead = 16u32; s.stop_audio = true }
         .ExportFile => s.file_action = 1u32
         .ImportFile => { s.file_action = 2u32; s.playing = false; s.playhead = 16u32; s.stop_audio = true }
+        .Panel => s.hardware = !s.hardware
+        .SelectVoice(i) => s.selected_voice = i
         .Starter => starter(mut s)
         .Clear => s.patterns[s.bank].rows = [0u32; 17]
         .Bank(i) => { s.bank = i; s.next_step = s.next_step % s.patterns[i].length }
@@ -206,6 +211,10 @@ fn control(mut v: ui.View<Msg>, key: str, label: str, active: bool, msg: Msg) {
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
+    if s.hardware { draw_console(s, mut v) } else { draw_grid(s, mut v) }
+}
+
+fn draw_grid(s: State, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x171a1bu32, 1.0)), pad: ui.Insets.all(20.0) })
     let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xfb743au32, 1.0)), font: ui.Font.sized(33.0, ui.FACE_SEMIBOLD) })
     let small = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xa4a6a0u32, 1.0)), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
@@ -214,6 +223,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.row("header", ui.Box.row(12.0)) { mut v =>
             v.text("name", "808 / BLOOD", title)
             v.space()
+            control(mut v, "panel", "Console edition", false, .Panel)
             v.text("status", if !s.audio_ready { "Samples unavailable" } else if s.playing { "PLAYING" } else if s.file_status == 2u32 { "FILE ERROR" } else if s.file_status == 1u32 { "PATTERNS SAVED / LOADED" } else { "READY" }, small)
         }
         v.row("transport", ui.Box { gap: 12.0, align: .Center, style: panel }) { mut v =>
@@ -314,7 +324,7 @@ pub fn main() -> u8 {
             if NativeAudio.roundtrip(words) != 1u32 { return 5u8 }
             return 0u8
         }
-        let s = State { audio_ready: if mode == 2u32 { true } else { NativeAudio.open() == 1u32 } }
+        let s = State { audio_ready: if mode == 2u32 { true } else { NativeAudio.open() == 1u32 }, hardware: NativeAudio.panel() == 1u32 }
         if mode == 2u32 { starter(mut s) } else {
             let words: [u32; 140] = [0u32; 140]
             if NativeAudio.restore(mut words) == 1u32 { unpack_state(mut s, words) }

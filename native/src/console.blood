@@ -1,0 +1,219 @@
+namespace studio
+
+const VOICE_CODES: [str; 17] = [
+    "BD", "SD", "CP", "CH", "OH", "LT", "MT", "HT", "LC", "MC", "HC", "RS", "CL", "MA", "CB", "CY", "ACC",
+]
+
+fn console_label(mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xcabda0u32, 1.0)), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+}
+
+fn console_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, msg: Msg) {
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(if active { 0xd5ae6au32 } else { 0x41423bu32 }, 1.0))
+        color: .Some(ui.Color.from_rgb(if active { 0x24251du32 } else { 0xe8dfcdu32 }, 1.0))
+        border: .Some(ui.Color.from_rgb(if active { 0xe9cd91u32 } else { 0x747168u32 }, 1.0))
+        border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets.xy(9.0, 7.0)
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    })
+    v.button_styled(key, label, st, msg)
+}
+
+/// Rotary appearance with an accessible control. Drag horizontally, or use arrow keys.
+fn console_knob(mut v: ui.View<Msg>, key: str, label: str, value: f32, lo: f32, hi: f32, suffix: str, change: |f32| -> Msg) {
+    let spec = ui.kit.SliderSpec { min: lo, max: hi, step: 1.0, width: 70.0 }
+    let ratio = ui.kit.slider_ratio(value, spec)
+    let angle = (ratio * 270.0 - 225.0) * 0.0174532925
+    let (sa, ca) = std.f32.sin_cos(angle)
+    v.col(key, ui.Box { w: .Fixed { pt: 82.0 }, gap: 4.0, align: .Center }) { mut v =>
+        let caption = console_label(mut v)
+        v.text("label", label, caption)
+        v.stack("dial", ui.Box.fixed(70.0, 70.0)) { mut v =>
+            let base = v.style(ui.Style {
+                corners: .Circle
+                bg: .Some(ui.Color.from_rgb(0x353831u32, 1.0))
+                border: .Some(ui.Color.from_rgb(0x948970u32, 1.0))
+                border_w: 2.0
+                shadow_blur: 3.0
+                shadow_dy: 2.0
+                shadow_alpha: 0.4
+            })
+            v.button_box("action", "", .Fill, .Fill, base, change(ui.kit.slider_step_by(value, 1, spec)))
+            v.describe_label(label)
+            v.describe_u64(0u8, (ratio * 100.0).to_u64())
+            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                if ev.kind is .Cancel { return .None }
+                .Some(change(ui.kit.slider_from_ratio(ev.ratio_x(), spec)))
+            })
+            v.on_key(.Left, ui.Mods {}, change(ui.kit.slider_step_by(value, -1, spec)))
+            v.on_key(.Down, ui.Mods {}, change(ui.kit.slider_step_by(value, -1, spec)))
+            v.on_key(.Right, ui.Mods {}, change(ui.kit.slider_step_by(value, 1, spec)))
+            v.on_key(.Up, ui.Mods {}, change(ui.kit.slider_step_by(value, 1, spec)))
+            v.on_key(.Home, ui.Mods {}, change(lo))
+            v.on_key(.End, ui.Mods {}, change(hi))
+            v.canvas("pointer", ui.Size { w: 70.0, h: 70.0 }) { mut c, _ =>
+                for i in 0..13u32 {
+                    let a = (-225.0 + i.to_f32() * 22.5) * 0.0174532925
+                    let (sn, cs) = std.f32.sin_cos(a)
+                    c.line(ui.canvas.Pt { x: 35.0 + cs * 29.0, y: 35.0 + sn * 29.0 },
+                           ui.canvas.Pt { x: 35.0 + cs * 33.0, y: 35.0 + sn * 33.0 },
+                           ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xc2b58eu32, 1.0), width: 1.5 })
+                }
+                c.ring(ui.canvas.Pt { x: 35.0, y: 35.0 }, 22.0, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0x161815u32, 1.0) })
+                c.line(ui.canvas.Pt { x: 35.0 + ca * 12.0, y: 35.0 + sa * 12.0 },
+                       ui.canvas.Pt { x: 35.0 + ca * 25.0, y: 35.0 + sa * 25.0 },
+                       ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf0a254u32, 1.0), width: 4.0 })
+            }
+            v.decorative()
+        }
+        v.text("value", "${value.to_i32()}${suffix}", caption)
+    }
+}
+
+fn console_voice(mut v: ui.View<Msg>, s: State, i: u64) {
+    let selected = s.selected_voice == i
+    let st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(if selected { 0xbdb49bu32 } else { 0x41423bu32 }, 1.0))
+        color: .Some(ui.Color.from_rgb(if selected { 0x302c1du32 } else { 0xe8dfcdu32 }, 1.0))
+        border: .Some(ui.Color.from_rgb(if selected { 0xf4d7a0u32 } else { 0x77766au32 }, 1.0))
+        border_w: 1.0
+        radius: 4.0
+        text_align: .Some(.Center)
+        pad: ui.Insets.xy(3.0, 4.0)
+        font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+    })
+    v.button_box("voice${i}", VOICE_CODES[i], .Fixed { pt: 56.0 }, .Fixed { pt: 32.0 }, st, .SelectVoice(i))
+    v.describe_label(if i == 16u64 { "Select Accent" } else { "Select ${VOICES[i]}" })
+}
+
+fn draw_console(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x292c27u32, 1.0)), pad: ui.Insets.all(22.0) })
+    let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x20231fu32, 1.0)), border: .Some(ui.Color.from_rgb(0x5d5d51u32, 1.0)), border_w: 1.5, radius: 8.0, pad: ui.Insets.all(14.0) })
+    let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xe99b50u32, 1.0)), font: ui.Font.sized(31.0, ui.FACE_SEMIBOLD) })
+    let label = console_label(mut v)
+    let readout = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x0c1510u32, 1.0))
+        color: .Some(ui.Color.from_rgb(0xa8ce7fu32, 1.0))
+        font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD)
+        border: .Some(ui.Color.from_rgb(0x676b5cu32, 1.0))
+        border_w: 2.0
+        radius: 5.0
+        pad: ui.Insets.all(8.0)
+    })
+    v.col("console", ui.Box { h: .Fill, gap: 15.0, style: root }) { mut v =>
+        v.row("header", ui.Box.row(15.0)) { mut v =>
+            v.text("name", "808  BLOOD CONSOLE", title)
+            v.space()
+            v.text("status", if !s.audio_ready { "SAMPLES UNAVAILABLE" } else if s.playing { "PLAYING" } else if s.file_status == 2u32 { "FILE ERROR" } else { "READY" }, label)
+            console_button(mut v, "grid", "Grid edition", false, .Panel)
+        }
+        v.row("upper", ui.Box { gap: 12.0, align: .Start }) { mut v =>
+            v.col("transport", ui.Box { w: .Fixed { pt: 292.0 }, gap: 10.0, style: panel }) { mut v =>
+                v.text("label", "TRANSPORT", label)
+                v.text("readout", "${s.bpm.to_u32()} BPM   /   BANK ${s.bank + 1u64}", readout)
+                v.row("knobs", ui.Box.row(5.0)) { mut v =>
+                    console_knob(mut v, "tempo", "TEMPO", s.bpm, 40.0, 240.0, "", |n| .Tempo(n))
+                    console_knob(mut v, "swing", "SWING", s.swing, 0.0, 75.0, "%", |n| .Swing(n))
+                    console_knob(mut v, "master", "MASTER", s.master, 0.0, 100.0, "%", |n| .Master(n))
+                }
+                v.row("buttons", ui.Box.row(10.0)) { mut v =>
+                    console_button(mut v, "play", if s.playing { "STOP" } else { "START" }, true, .Play)
+                    console_button(mut v, "stop", "RESET / STOP", false, .Stop)
+                }
+            }
+            v.col("voicepanel", ui.Box { gap: 10.0, style: panel }) { mut v =>
+                v.row("heading", ui.Box.row(6.0)) { mut v =>
+                    v.text("label", "VOICE SELECT", label)
+                    v.space()
+                    v.text("code", VOICE_CODES[s.selected_voice], label)
+                }
+                v.row("row1", ui.Box.row(6.0)) { mut v =>
+                    for i in 0..9u64 { console_voice(mut v, s, i) }
+                }
+                v.row("row2", ui.Box.row(6.0)) { mut v =>
+                    for i in 9..17u64 { console_voice(mut v, s, i) }
+                }
+                v.row("editing", ui.Box.row(12.0)) { mut v =>
+                    let i = s.selected_voice
+                    v.col("voice", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        v.text("edit", "EDITING", label)
+                        v.text("name", if i == 16u64 { "Accent" } else { VOICES[i] }, title)
+                        v.text("hint", if i == 16u64 { "Emphasize selected beats" } else { "Program this voice below" }, label)
+                    }
+                    if i < 16u64 {
+                        console_knob(mut v, "level", "LEVEL", s.levels[i], 0.0, 100.0, "%", |n| .Level { voice: i, value: n })
+                        console_knob(mut v, "tune", "TUNE", s.pitch[i], -12.0, 12.0, " st", |n| .Pitch { voice: i, value: n })
+                        v.col("voicebuttons", ui.Box { w: .Hug, gap: 5.0 }) { mut v =>
+                            console_button(mut v, "audition", "AUDITION", false, .Hit(i))
+                            console_button(mut v, "mute", "MUTE", s.muted[i], .Mute(i))
+                            console_button(mut v, "solo", "SOLO", s.solo[i], .Solo(i))
+                        }
+                    }
+                }
+            }
+        }
+        v.col("pattern", ui.Box { gap: 14.0, style: panel }) { mut v =>
+            v.row("memory", ui.Box.row(7.0)) { mut v =>
+                v.text("label", "PATTERN MEMORY", label)
+                for i in 0..4u64 { console_button(mut v, "bank${i}", "${i + 1u64}", s.bank == i, .Bank(i)) }
+                v.space()
+                v.text("length", "STEPS", label)
+                for n in [4u32, 8u32, 12u32, 16u32] { console_button(mut v, "length${n}", "${n}", s.patterns[s.bank].length == n, .Length(n)) }
+                console_button(mut v, "starter", "STARTER", false, .Starter)
+                console_button(mut v, "clear", "CLEAR", false, .Clear)
+                console_button(mut v, "export", "EXPORT", false, .ExportFile)
+                console_button(mut v, "import", "IMPORT", false, .ImportFile)
+            }
+            v.row("pads", ui.Box.row(6.0)) { mut v =>
+                for j in 0..16u32 {
+                    let on = drum.hit(s.patterns[s.bank].rows[s.selected_voice], j) == 1u32
+                    let hue = if j < 4u32 { 0xe17c65u32 } else if j < 8u32 { 0xd99353u32 } else if j < 12u32 { 0xd3b768u32 } else { 0xc5c5acu32 }
+                    let current = s.playing && s.playhead == j
+                    v.col_ix(j.to_u64(), ui.Box { gap: 4.0, w: .Fill, align: .Center }) { mut v =>
+                        v.text("number", "${j + 1u32}", label)
+                        let st = v.style(ui.Style {
+                            bg: .Some(ui.Color.from_rgb(hue, 1.0))
+                            color: .Some(ui.Color.from_rgb(if on { 0xfff2abu32 } else { 0x30281eu32 }, 1.0))
+                            border: .Some(ui.Color.from_rgb(if current { 0xffffffu32 } else { 0xb59d7au32 }, 1.0))
+                            border_w: if current { 3.0 } else { 1.0 }
+                            radius: 5.0
+                            shadow_blur: 3.0
+                            shadow_dy: 4.0
+                            shadow_alpha: 0.5
+                            text_align: .Some(.Center)
+                            font: ui.Font.sized(21.0, ui.FACE_SEMIBOLD)
+                            opacity: if j >= s.patterns[s.bank].length { 0.4 } else { 1.0 }
+                            pad: ui.Insets.zero()
+                        })
+                        v.button_box("pad", "●", .Fill, .Fixed { pt: 94.0 }, st, .Step { voice: s.selected_voice, step: j })
+                        v.describe_label("Step ${j + 1u32}")
+                    }
+                }
+            }
+            v.text("legend", "●  Light = programmed     /     White border = playhead     /     Select a voice, then click pads", label)
+        }
+        v.space()
+        v.row("footer", ui.Box.row(8.0)) { mut v =>
+            v.text("kit", "16 VOICES   /   4 PATTERNS   /   CC0 SAMPLES", label)
+            v.space()
+            v.text("engine", "BUILT IN BLOOD", label)
+        }
+    }
+}
+
+test "console selection and pads edit the same pattern as grid" {
+    let s = State { hardware: true }
+    let w = ui.Scene.open<Msg>(1024u64, 1010.0, 805.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let selector = ui.key("console").child("upper").child("voicepanel").child("row1").child("voice1")
+    w.input_with(mut s, .Activate { id: selector }, draw, on)
+    assert s.selected_voice == 1u64
+    let _ = on(mut s, .Step { voice: s.selected_voice, step: 3u32 }, ui.Cmds.new<Msg>())
+    assert drum.hit(s.patterns[0].rows[1], 3u32) == 1u32
+    let _ = on(mut s, .Panel, ui.Cmds.new<Msg>())
+    assert !s.hardware
+    assert drum.hit(s.patterns[0].rows[1], 3u32) == 1u32
+}

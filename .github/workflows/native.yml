@@ -47,6 +47,8 @@ jobs:
         run: |
           "dist/808 BLOOD.app/Contents/MacOS/808-blood" --headless-render "$PWD/dist/native-preview.png" --frames 3
           test -s dist/native-preview.png
+          "dist/808 BLOOD.app/Contents/MacOS/808-blood" --hardware-panel --headless-render "$PWD/dist/console-preview.png" --frames 3
+          test -s dist/console-preview.png
       - name: Archive app bundle
         run: ditto -c -k --keepParent "dist/808 BLOOD.app" dist/808-blood-macos-arm64.zip
       - uses: actions/upload-artifact@v4
@@ -55,3 +57,4 @@ jobs:
           path: |
             dist/808-blood-macos-arm64.zip
             dist/native-preview.png
+            dist/console-preview.png

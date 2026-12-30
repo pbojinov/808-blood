@@ -50,6 +50,10 @@ uint32_t blood808_mode(void) {
     return 0;
 }
 
+uint32_t blood808_panel(void) {
+    return [NSProcessInfo.processInfo.arguments containsObject:@"--hardware-panel"] ? 1 : 0;
+}
+
 uint32_t blood808_open(void) {
     @autoreleasepool {
         NSArray *files = names();

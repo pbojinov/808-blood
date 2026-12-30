@@ -23,6 +23,63 @@ const bank = ()=>state.banks[state.bank];
 let engine, context, master, buffers, playing=false, starting=false, transportGeneration=0, timer, step=0, nextTime=0, playhead=-1;
 let scheduled=[], active=new Set(), hat=null;
 const stepButtons=[];
+const hardware = document.body.dataset.edition === 'hardware';
+const voiceCodes = ['BD','SD','CP','CH','OH','LT','MT','HT','LC','MC','HC','RS','CL','MA','CB','CY','ACC'];
+let selectedVoice = 0;
+function updateDial(input) {
+  if (!input || !input.closest('.dial')) return;
+  const fraction = (Number(input.value)-Number(input.min))/(Number(input.max)-Number(input.min));
+  input.closest('.dial').style.setProperty('--turn',(-135+270*fraction)+'deg');
+}
+function toggleStep(i,j) {
+  if(!engine)return;
+  bank().rows[i]=engine.drum_toggle(bank().rows[i],j)>>>0;
+  persist();updateSteps();
+}
+async function audition(i) {
+  if(!engine || i===16)return;
+  try{await audioReady();trigger(i,context.currentTime,0);}catch(e){report(e.message);}
+}
+function makeDial(i,key,label,min,max,suffix) {
+  const wrapper=document.createElement('label');wrapper.className='knob';
+  const name=document.createElement('span');name.textContent=label;
+  const dial=document.createElement('div');dial.className='dial';
+  const input=document.createElement('input');input.type='range';input.min=min;input.max=max;input.value=state[key][i];
+  input.setAttribute('aria-label',voices[i][1]+' '+label.toLowerCase());
+  const out=document.createElement('output');out.value=input.value+suffix;
+  input.oninput=()=>{state[key][i]=Number(input.value);out.value=input.value+suffix;updateDial(input);persist();};
+  dial.append(input);wrapper.append(name,dial,out);updateDial(input);return wrapper;
+}
+function drawHardware(){
+  $('voices').replaceChildren(...voiceCodes.map((code,i)=>{
+    const name=i===16?'Accent':voices[i][1];
+    const b=textButton(code,'Select '+name,()=>{selectedVoice=i;draw();},'voice-select-button');
+    b.classList.toggle('active',i===selectedVoice);b.setAttribute('aria-pressed',String(i===selectedVoice));b.title=name;return b;
+  }));
+  const i=selectedVoice,name=i===16?'Accent':voices[i][1];
+  $('voiceCode').textContent=String(i+1).padStart(2,'0')+' · '+voiceCodes[i];
+  $('selectedVoice').textContent=name;
+  $('voiceDescription').textContent=i===16?'Add emphasis to all voices on selected steps.':'Select steps to program '+name.toLowerCase()+'.';
+  $('voiceControls').replaceChildren();
+  if(i!==16){
+    const buttons=document.createElement('div');buttons.className='voice-buttons';
+    buttons.append(textButton('Audition','Audition '+name,()=>audition(i)));
+    for(const [key,label] of [['muted','Mute'],['solo','Solo']]){
+      const b=textButton(label,label+' '+name,()=>{state[key][i]=!state[key][i];persist();b.classList.toggle('active',state[key][i]);b.setAttribute('aria-pressed',String(state[key][i]));});
+      b.classList.toggle('active',state[key][i]);b.setAttribute('aria-pressed',String(state[key][i]));buttons.append(b);
+    }
+    $('voiceControls').append(makeDial(i,'levels','LEVEL',0,100,'%'),makeDial(i,'pitch','TUNE',-12,12,' st'),buttons);
+  }
+  $('grid').replaceChildren();stepButtons.length=0;
+  const pads=[];
+  for(let j=0;j<16;j++){
+    const b=textButton(String(j+1).padStart(2,'0'),name+' step '+(j+1),()=>toggleStep(i,j),'pad group'+Math.floor(j/4));
+    pads.push(b);$('grid').append(b);
+  }
+  stepButtons[i]=pads;
+  $('bankDisplay').textContent='BANK '+String.fromCharCode(65+state.bank);
+}
+
 function textButton(text, label, handler, cls='') {
   const button=document.createElement('button');button.textContent=text;button.className=cls;button.setAttribute('aria-label',label);button.addEventListener('click',handler);return button;
 }
@@ -32,6 +89,11 @@ function slider(i,key,min,max) {
   input.oninput=()=>{state[key][i]=Number(input.value);input.title=input.value;persist();};return input;
 }
 function draw() {
+  if(hardware)drawHardware();else drawGrid();
+  drawTransport();
+  updateSteps();
+}
+function drawGrid() {
   $('grid').replaceChildren();stepButtons.length=0;
   const head=document.createElement('div');head.className='row head';
   for(const title of ['INSTRUMENT','M','S','LEVEL','TUNE',...Array.from({length:16},(_,i)=>String(i+1).padStart(2,'0'))]) {const s=document.createElement('span');s.textContent=title;head.append(s);}
@@ -41,18 +103,20 @@ function draw() {
     const name=i===16?'Accent':voices[i][1];
     if(i===16){const label=document.createElement('span');label.className='voice';label.textContent=name;row.append(label,...Array.from({length:4},()=>document.createElement('span')));}
     else {
-      row.append(textButton(name,'Audition '+name,async()=>{try{await audioReady();trigger(i,context.currentTime,0);}catch(e){report(e.message);}},'voice'));
+      row.append(textButton(name,'Audition '+name,()=>audition(i),'voice'));
       for(const [key,label] of [['muted','Mute'],['solo','Solo']]) {const b=textButton(label[0],label+' '+name,()=>{state[key][i]=!state[key][i];persist();b.classList.toggle('active',state[key][i]);b.setAttribute('aria-pressed',String(state[key][i]));},key==='muted'?'mute':'solo');b.classList.toggle('active',state[key][i]);b.setAttribute('aria-pressed',String(state[key][i]));row.append(b);}
       row.append(slider(i,'levels',0,100),slider(i,'pitch',-12,12));
     }
     const buttons=[];
     for(let j=0;j<16;j++){
-      const b=textButton('',name+' step '+(j+1),()=>{if(!engine)return;bank().rows[i]=engine.drum_toggle(bank().rows[i],j)>>>0;persist();updateSteps();},'step group'+Math.floor(j/4));buttons.push(b);row.append(b);
+      const b=textButton('',name+' step '+(j+1),()=>{if(!engine)return;toggleStep(i,j);},'step group'+Math.floor(j/4));buttons.push(b);row.append(b);
     }
     stepButtons.push(buttons);$('grid').append(row);
   }
-  $('banks').replaceChildren(...state.banks.map((_,i)=>{const b=textButton('Pattern '+String.fromCharCode(65+i),'Select pattern '+String.fromCharCode(65+i),()=>{state.bank=i;step%=bank().length;persist();draw();},'bank');b.classList.toggle('active',state.bank===i);b.setAttribute('aria-pressed',String(state.bank===i));return b;}));
-  for(const id of ['tempo','swing','master','length']){const key=id==='tempo'?'bpm':id;$(id).value=id==='length'?bank().length:state[key];}
+  }
+function drawTransport(){
+  $('banks').replaceChildren(...state.banks.map((_,i)=>{const b=textButton((hardware?'':'Pattern ')+String.fromCharCode(65+i),'Select pattern '+String.fromCharCode(65+i),()=>{state.bank=i;step%=bank().length;persist();draw();},'bank');b.classList.toggle('active',state.bank===i);b.setAttribute('aria-pressed',String(state.bank===i));return b;}));
+  for(const id of ['tempo','swing','master','length']){const key=id==='tempo'?'bpm':id;$(id).value=id==='length'?bank().length:state[key];updateDial($(id));}
   $('tempoOut').value=state.bpm+' BPM';$('swingOut').value=state.swing+'%';$('masterOut').value=state.master+'%';
   updateSteps();
 }
@@ -97,7 +161,7 @@ async function play(){
 }
 function stop(){transportGeneration++;starting=false;playing=false;clearInterval(timer);scheduled=[];playhead=-1;for(const src of active){try{src.stop();}catch{}}hat=null;$('play').textContent='▶ Play';report(engine?'Ready':'Engine unavailable');updateSteps();}
 $('play').onclick=()=>playing||starting?stop():play();$('stop').onclick=stop;
-for(const [id,key] of [['tempo','bpm'],['swing','swing'],['master','master']])$(id).oninput=()=>{state[key]=Number($(id).value);$(id+'Out').value=state[key]+(id==='tempo'?' BPM':'%');if(master)master.gain.value=state.master/100;persist();};
+for(const [id,key] of [['tempo','bpm'],['swing','swing'],['master','master']])$(id).oninput=()=>{state[key]=Number($(id).value);updateDial($(id));$(id+'Out').value=state[key]+(id==='tempo'?' BPM':'%');if(master)master.gain.value=state.master/100;persist();};
 $('length').onchange=()=>{bank().length=Number($('length').value);step%=bank().length;persist();updateSteps();};
 $('clear').onclick=()=>{bank().rows.fill(0);persist();updateSteps();};
 $('demo').onclick=()=>{bank().rows=[0x1111,0x1010,0x1010,0x5555,0x4040,0,0,0,0,0,0,0x0080,0,0,0,0,0x1111];persist();updateSteps();};

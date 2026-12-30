@@ -65,3 +65,15 @@ To exercise the bundled sample decoder, JSON compatibility and shared sequencer:
 ```
 
 The [Native Apple Silicon workflow](https://github.com/pbojinov/808-blood/actions/workflows/native.yml) builds and tests the arm64 executable on a macOS runner, signs the bundle ad hoc, and provides the ZIP and offscreen preview as a build artifact. The bundle is intended for local use and is not Apple-notarized.
+
+## Console edition
+
+The [Console edition](https://pbojinov.github.io/808-blood/hardware.html) is a hardware-inspired instrument panel with three transport dials, a voice selector, per-voice level and tuning, mute/solo and a bank of sixteen illuminated step pads. Select any instrument or the accent track to edit its steps. Its pattern data is shared with the grid edition via local browser storage.
+
+The native app includes the same panel. Click **Console edition** in the grid window or launch directly using:
+
+```sh
+"dist/808 BLOOD.app/Contents/MacOS/808-blood" --hardware-panel
+```
+
+Both layouts use the same state, pattern files and audio engine. The industrial faceplate is an independent visual design inspired by classic drum hardware.
