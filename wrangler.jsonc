@@ -1,0 +1,13 @@
+{
+  "name": "808-blood",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "808.petarbojinov.com", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "./dist/web",
+    "html_handling": "auto-trailing-slash"
+  }
+}

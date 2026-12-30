@@ -2,7 +2,7 @@
 
 A browser-based, sample-powered rhythm workstation inspired by classic 808 drum machines. Blood compiles the sequencer logic to WebAssembly and Web Audio schedules the individual drum hits. The interface is an original, responsive step grid.
 
-[Open the workstation](https://pbojinov.github.io/808-blood/)
+[Open the workstation](https://808.petarbojinov.com/) · [Project page](https://petarbojinov.com/tr-808/)
 
 ## Functional and UX requirements
 
@@ -27,7 +27,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 python3 -m http.server 8080 --directory web
 ```
 
-Open http://localhost:8080. Click Play or an instrument to unlock audio. The build script also exercises the actual Wasm exports. GitHub Actions builds the same application and publishes the static assets to Pages.
+Open http://localhost:8080. Click Play or an instrument to unlock audio. The build script also exercises the actual Wasm exports. GitHub Actions builds the same application, publishes the static assets to GitHub Pages, and deploys the same build artifact to Cloudflare Workers when the repository deployment credentials are configured.
 
 ## Architecture
 
@@ -77,3 +77,17 @@ The native app includes the same panel. Click **Console edition** in the grid wi
 ```
 
 Both layouts use the same state, pattern files and audio engine. The industrial faceplate is an independent visual design inspired by classic drum hardware.
+
+## Cloudflare deployment
+
+The standalone web application is hosted at [808.petarbojinov.com](https://808.petarbojinov.com/) using the `808-blood` Cloudflare Worker. The grid is at [/grid](https://808.petarbojinov.com/grid). The Astro blog embeds the deployed app from its [project page](https://petarbojinov.com/tr-808/).
+
+`wrangler.jsonc` serves the fingerprinted static output from `dist/web`. To publish manually after building on a supported Blood host:
+
+```sh
+./scripts/build.sh
+node scripts/stamp-web.mjs
+npx wrangler@4.151.1 deploy
+```
+
+The existing GitHub workflow produces a verified WebAssembly build and both deployment jobs consume those assets. Set the repository variable `CLOUDFLARE_ACCOUNT_ID` and Actions secret `CLOUDFLARE_API_TOKEN` with a token scoped to this Worker's deployment. The Cloudflare job then runs automatically after successful builds on the main branch. Keep the token in GitHub Secrets.

@@ -33,6 +33,10 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-static-assets
+          path: dist/web/
   deploy:
     needs: build
     runs-on: ubuntu-latest
@@ -43,3 +47,26 @@ jobs:
       - name: Publish
         id: deployment
         uses: actions/deploy-pages@v4
+
+  deploy-cloudflare:
+    needs: build
+    if: ${{ vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-static-assets
+          path: dist/web
+      - name: Publish to Cloudflare
+        run: npx --yes wrangler@4.151.1 deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Verify production endpoints
+        run: |
+          curl --fail --silent --show-error https://808.petarbojinov.com/ | grep -q 'BLOOD CONSOLE'
+          curl --fail --silent --show-error https://808.petarbojinov.com/grid | grep -q 'RHYTHM WORKSTATION'
