@@ -239,6 +239,13 @@ uint32_t blood808_title_rgba(uint8_t *pixels, size_t count, uint32_t width, uint
     size_t needed = (size_t)width * (size_t)height * 4;
     if (count < needed) return 0;
     @autoreleasepool {
+        // Ensure Command-Tab & Dock show the custom 808 icon immediately (even when launched directly)
+        if (NSApp) {
+            NSURL *iconURL = [[NSBundle mainBundle] URLForResource:@"AppIcon" withExtension:@"icns"];
+            if (!iconURL) iconURL = [NSURL fileURLWithPath:@"native/assets/AppIcon.icns"];
+            NSImage *appIcon = iconURL ? [[NSImage alloc] initWithContentsOfURL:iconURL] : nil;
+            if (appIcon) [NSApp setApplicationIconImage:appIcon];
+        }
         NSURL *url = [[NSBundle mainBundle] URLForResource:@"title" withExtension:@"png"];
         if (!url) url = [NSURL fileURLWithPath:@"native/assets/title.png"];
         NSImage *img = [[NSImage alloc] initWithContentsOfURL:url];

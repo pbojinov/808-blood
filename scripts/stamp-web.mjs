@@ -17,6 +17,8 @@ async function fingerprint(file, contents = undefined) {
 
 const wasmFile = await fingerprint('drum.wasm');
 const titleFile = await fingerprint('title.png');
+const faviconFile = await fingerprint('favicon.png');
+const touchIconFile = await fingerprint('apple-touch-icon.png');
 const cssFile = await fingerprint('hardware.css');
 const source = await readFile(join(output, 'app.mjs'), 'utf8');
 const moduleFile = await fingerprint('app.mjs', source.replace("fetch('drum.wasm')", `fetch('${wasmFile}')`));
@@ -26,6 +28,8 @@ for (const page of ['index.html', 'grid.html', 'hardware.html']) {
   const html = await readFile(path, 'utf8');
   const stamped = html
     .replace('href="hardware.css"', `href="${cssFile}"`)
+    .replace('href="favicon.png"', `href="${faviconFile}"`)
+    .replace('href="apple-touch-icon.png"', `href="${touchIconFile}"`)
     .replace('src="title.png"', `src="${titleFile}"`)
     .replace('src="app.mjs"', `src="${moduleFile}"`);
   await writeFile(path, stamped);
