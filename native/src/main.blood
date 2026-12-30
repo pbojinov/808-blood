@@ -6,6 +6,11 @@ extern service NativeAudio {
     fn open() -> u32 = "blood808_open"
     fn hit(voice: u32, level: f64, semitones: f64) -> u32 = "blood808_hit"
     fn stop() = "blood808_stop"
+    fn restore(mut words: [u32]) -> u32 = "blood808_restore"
+    fn persist(words: [u32]) = "blood808_persist"
+    fn export_file(words: [u32]) -> u32 = "blood808_export"
+    fn import_file(mut words: [u32]) -> u32 = "blood808_import"
+    fn roundtrip(words: [u32]) -> u32 = "blood808_roundtrip"
 }
 
 const VOICES: [str; 16] = [
@@ -16,7 +21,7 @@ const VOICES: [str; 16] = [
 
 @derive(Copy, Eq)
 enum Msg {
-    Play, Stop, Starter, Clear, Bank(u64), Length(u32), Tempo(f32), Swing(f32), Master(f32),
+    Play, Stop, Starter, Clear, ExportFile, ImportFile, Bank(u64), Length(u32), Tempo(f32), Swing(f32), Master(f32),
     Hit(u64), Step { voice: u64, step: u32 }, Mute(u64), Solo(u64),
     Level { voice: u64, value: f32 }, Pitch { voice: u64, value: f32 },
 }
@@ -45,6 +50,9 @@ struct State {
     audition: u64 = 16u64
     stop_audio: bool = false
     audio_ready: bool = true
+    dirty: bool = false
+    file_action: u32 = 0u32
+    file_status: u32 = 0u32
 }
 
 fn starter(mut s: State) {
@@ -52,6 +60,7 @@ fn starter(mut s: State) {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    s.dirty = true
     match msg {
         .Play => {
             if s.playing {
@@ -65,6 +74,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
         .Stop => { s.playing = false; s.playhead = 16u32; s.stop_audio = true }
+        .ExportFile => s.file_action = 1u32
+        .ImportFile => { s.file_action = 2u32; s.playing = false; s.playhead = 16u32; s.stop_audio = true }
         .Starter => starter(mut s)
         .Clear => s.patterns[s.bank].rows = [0u32; 17]
         .Bank(i) => { s.bank = i; s.next_step = s.next_step % s.patterns[i].length }
@@ -80,6 +91,64 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Pitch { voice, value } => s.pitch[voice] = value
     }
     move cmds
+}
+
+fn pack_state(s: State) -> [u32; 140] {
+    let words: [u32; 140] = [0u32; 140]
+    for i in 0..4u64 {
+        for j in 0..17u64 { words[i * 18u64 + j] = s.patterns[i].rows[j] }
+        words[i * 18u64 + 17u64] = s.patterns[i].length
+    }
+    words[72] = s.bank.to_u32()
+    words[73] = s.bpm.to_u32()
+    words[74] = s.swing.to_u32()
+    words[75] = s.master.to_u32()
+    for i in 0..16u64 {
+        words[76u64 + i] = s.levels[i].to_u32()
+        words[92u64 + i] = (s.pitch[i] + 12.0).to_u32()
+        words[108u64 + i] = if s.muted[i] { 1u32 } else { 0u32 }
+        words[124u64 + i] = if s.solo[i] { 1u32 } else { 0u32 }
+    }
+    words
+}
+
+fn unpack_state(mut s: State, words: [u32]) {
+    for i in 0..4u64 {
+        for j in 0..17u64 { s.patterns[i].rows[j] = words[i * 18u64 + j] }
+        s.patterns[i].length = words[i * 18u64 + 17u64]
+    }
+    s.bank = words[72].to_u64()
+    s.bpm = words[73].to_f32()
+    s.swing = words[74].to_f32()
+    s.master = words[75].to_f32()
+    for i in 0..16u64 {
+        s.levels[i] = words[76u64 + i].to_f32()
+        s.pitch[i] = words[92u64 + i].to_f32() - 12.0
+        s.muted[i] = words[108u64 + i] != 0u32
+        s.solo[i] = words[124u64 + i] != 0u32
+    }
+}
+
+fn service_files(mut s: State) -> bool needs { NativeAudio } {
+    let result = false
+    if s.file_action == 1u32 {
+        let words = pack_state(s)
+        s.file_status = NativeAudio.export_file(words)
+        result = true
+    } else if s.file_action == 2u32 {
+        let words: [u32; 140] = [0u32; 140]
+        let rc = NativeAudio.import_file(mut words)
+        if rc == 1u32 { unpack_state(mut s, words); s.dirty = true }
+        s.file_status = rc
+        result = true
+    }
+    s.file_action = 0u32
+    if s.dirty {
+        let words = pack_state(s)
+        NativeAudio.persist(words)
+        s.dirty = false
+    }
+    result
 }
 
 fn hit_gain(s: State, voice: u64, accent: u32) -> f64 {
@@ -145,7 +214,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.row("header", ui.Box.row(12.0)) { mut v =>
             v.text("name", "808 / BLOOD", title)
             v.space()
-            v.text("status", if !s.audio_ready { "Samples unavailable" } else if s.playing { "PLAYING" } else { "READY" }, small)
+            v.text("status", if !s.audio_ready { "Samples unavailable" } else if s.playing { "PLAYING" } else if s.file_status == 2u32 { "FILE ERROR" } else if s.file_status == 1u32 { "PATTERNS SAVED / LOADED" } else { "READY" }, small)
         }
         v.row("transport", ui.Box { gap: 12.0, align: .Center, style: panel }) { mut v =>
             control(mut v, "play", if s.playing { "Pause" } else { "Play" }, true, .Play)
@@ -164,6 +233,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             for n in [4u32, 8u32, 12u32, 16u32] { control(mut v, "length${n}", "${n}", s.patterns[s.bank].length == n, .Length(n)) }
             control(mut v, "starter", "Starter beat", false, .Starter)
             control(mut v, "clear", "Clear", false, .Clear)
+            control(mut v, "export", "Export", false, .ExportFile)
+            control(mut v, "import", "Import", false, .ImportFile)
         }
         v.scroll("sequencer", ui.Box { h: .Fill, gap: 4.0, style: panel }) { mut v =>
             v.row("columns", ui.Box.row(4.0)) { mut v =>
@@ -225,6 +296,7 @@ fn run_native(move s: State) -> u8 needs { NativeAudio, ui.WindowHost } {
         }
         open = sh.poll_inputs_with(if s.playing { 5u64 } else { 16u64 }, mut ev, mut w, mut s, text, draw, on)
         if service_audio(mut s) { w.invalidate() }
+        if service_files(mut s) { w.invalidate() }
     }
     NativeAudio.stop()
     0u8
@@ -236,10 +308,17 @@ pub fn main() -> u8 {
         if mode == 1u32 {
             if NativeAudio.validate() != 16u32 { return 3u8 }
             if drum.toggle(0u32, 15u32) != 32768u32 || drum.next(15u32, 16u32) != 0u32 { return 4u8 }
+            let fixture = State {}
+            starter(mut fixture)
+            let words = pack_state(fixture)
+            if NativeAudio.roundtrip(words) != 1u32 { return 5u8 }
             return 0u8
         }
         let s = State { audio_ready: if mode == 2u32 { true } else { NativeAudio.open() == 1u32 } }
-        if mode == 2u32 { starter(mut s) }
+        if mode == 2u32 { starter(mut s) } else {
+            let words: [u32; 140] = [0u32; 140]
+            if NativeAudio.restore(mut words) == 1u32 { unpack_state(mut s, words) }
+        }
         provide { ui.WindowHost } { run_native(move s) }
     }
 }

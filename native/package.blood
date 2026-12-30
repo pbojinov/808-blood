@@ -13,7 +13,7 @@ Package {
         macos: Link {
             c_sources: ["host/audio.m"]
             c_flags: ["-fobjc-arc"]
-            frameworks: ["Foundation", "AVFoundation"]
+            frameworks: ["Foundation", "AVFoundation", "AppKit"]
         }
     }
 }

@@ -44,3 +44,24 @@ Open http://localhost:8080. Click Play or an instrument to unlock audio. The bui
 - [Web Audio scheduling](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API)
 
 Independent project, unaffiliated with Roland.
+
+## Native Apple Silicon application
+
+The desktop target uses Blood's GPU-rendered `ui` toolkit and AVFoundation sample playback. It shares `src/core.blood` with the browser build and ships the same 16 CC0 WAV files inside a macOS app bundle. The desktop UI includes the step grid, four patterns, swing, accents, transport, mixer, automatic persistence, and compatible JSON import/export.
+
+On an Apple Silicon Mac with Xcode Command Line Tools 16.3 or newer, install Blood 0.0.27 as above, then run:
+
+```sh
+./scripts/build-native.sh
+open "dist/808 BLOOD.app"
+```
+
+To exercise the bundled sample decoder, JSON compatibility and shared sequencer:
+
+```sh
+"dist/808 BLOOD.app/Contents/MacOS/808-blood" --self-test
+(cd native && blood test)
+"dist/808 BLOOD.app/Contents/MacOS/808-blood" --headless-render "$PWD/dist/native-preview.png" --frames 3
+```
+
+The [Native Apple Silicon workflow](https://github.com/pbojinov/808-blood/actions/workflows/native.yml) builds and tests the arm64 executable on a macOS runner, signs the bundle ad hoc, and provides the ZIP and offscreen preview as a build artifact. The bundle is intended for local use and is not Apple-notarized.
