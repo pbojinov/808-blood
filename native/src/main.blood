@@ -335,3 +335,13 @@ test "pattern edits and sequencing use shared core" {
     assert !audible(s, 0u64)
     assert audible(s, 1u64)
 }
+
+test "native UI starter button dispatches to the pattern model" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(1024u64, 1010.0, 805.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let button = ui.key("root").child("patterns").child("starter")
+    w.input_with(mut s, .Activate { id: button }, draw, on)
+    assert drum.hit(s.patterns[0].rows[0], 0u32) == 1u32
+}

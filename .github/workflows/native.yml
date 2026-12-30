@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-apple-silicon
+  group: native-apple-silicon-fallback
   cancel-in-progress: true
 jobs:
   typecheck:
@@ -23,8 +23,9 @@ jobs:
           cd native
           blood pkg lock
           blood check
+          blood test
   build-native:
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
