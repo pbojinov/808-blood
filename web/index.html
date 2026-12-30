@@ -1,17 +1,35 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>808 / Blood</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
-<body>
-<main>
-<header><div><p class="eyebrow">RHYTHM WORKSTATION</p><h1>808<span>/</span>BLOOD</h1><p>Sixteen voices. Endless rhythm.</p></div><div><a href="hardware.html" style="color:#e5b65e;display:block;margin-bottom:8px">Console edition ↗</a><div class="status" id="status" role="status">Loading engine…</div></div></header>
-<section class="transport" aria-label="Transport">
-<button id="play" class="play" disabled>▶ Play</button><button id="stop">■ Stop</button>
-<label>Tempo <output id="tempoOut">120 BPM</output><input id="tempo" type="range" min="40" max="240" value="120"></label>
-<label>Swing <output id="swingOut">0%</output><input id="swing" type="range" min="0" max="75" value="0"></label>
-<label>Master <output id="masterOut">75%</output><input id="master" type="range" min="0" max="100" value="75"></label>
-<label>Length <select id="length"><option>16</option><option>12</option><option>8</option><option>4</option></select></label>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>808 / BLOOD — Console</title><link rel="icon" href="data:,"><link rel="stylesheet" href="hardware.css"></head>
+<body data-edition="hardware">
+<main class="machine">
+<header class="faceplate">
+  <div class="brand"><span class="mark">808</span><div><h1>BLOOD CONSOLE</h1><p>ANALOG RHYTHM WORKSTATION</p></div></div>
+  <div class="header-right"><span id="status" role="status">Loading engine…</span><a href="grid.html">Grid edition ↗</a></div>
+</header>
+<div class="upper">
+  <section class="module transport" aria-label="Transport controls">
+    <div class="module-title">TRANSPORT <span class="pilot"></span></div>
+    <div class="readout"><span>RATE</span><output id="tempoOut">120 BPM</output><span id="bankDisplay">BANK A</span></div>
+    <div class="knob-row">
+      <label class="knob"><span>TEMPO</span><div class="dial"><input id="tempo" type="range" min="40" max="240" value="120" aria-label="Tempo"></div></label>
+      <label class="knob"><span>SWING</span><div class="dial"><input id="swing" type="range" min="0" max="75" value="0" aria-label="Swing"></div><output id="swingOut">0%</output></label>
+      <label class="knob"><span>MASTER</span><div class="dial large"><input id="master" type="range" min="0" max="100" value="75" aria-label="Master volume"></div><output id="masterOut">75%</output></label>
+    </div>
+    <div class="transport-buttons"><button id="play" disabled>▶ Play</button><button id="stop">■ Stop</button></div>
+  </section>
+  <section class="module instrument-panel" aria-label="Instrument selector and mix controls">
+    <div class="module-title">VOICE SELECT <span id="voiceCode">01 · BD</span></div>
+    <div id="voices" class="voice-select"></div>
+    <div class="voice-edit"><div><span class="caption">EDITING</span><h2 id="selectedVoice">Bass drum</h2><p id="voiceDescription">Select a voice, then program its steps.</p></div><div id="voiceControls"></div></div>
+  </section>
+</div>
+<section class="module pattern-panel" aria-label="Pattern storage and sequencing">
+  <div class="pattern-controls"><div class="module-title">PATTERN MEMORY</div><div id="banks" class="banks"></div><label class="length">STEPS <select id="length"><option>16</option><option>12</option><option>8</option><option>4</option></select></label><div class="actions"><button id="demo">Starter</button><button id="clear">Clear</button><button id="save">Export</button><button id="load">Import</button><input id="file" type="file" accept=".json,application/json" hidden></div></div>
+  <div class="bar-ruler" aria-hidden="true"><span>01 / BEAT 1</span><span>05 / BEAT 2</span><span>09 / BEAT 3</span><span>13 / BEAT 4</span></div>
+  <div id="grid" class="pads" aria-label="Selected instrument steps"></div>
+  <div class="pad-footer"><span><i class="legend active"></i> Programmed</span><span><i class="legend playhead"></i> Playhead</span><span>Click pads to program · Space to start / stop</span></div>
 </section>
-<section class="patternbar" aria-label="Patterns"><div class="banks" id="banks"></div><div class="actions"><button id="demo">Starter beat</button><button id="clear">Clear</button><button id="save">Export</button><button id="load">Import</button><input id="file" type="file" accept=".json,application/json" hidden></div></section>
-<section class="gridwrap" aria-label="Step sequencer"><div id="grid"></div></section>
-<footer><span>Click steps to program · click instrument names to audition · Space to play or stop</span><span>CC0 samples / Blood + Web Audio</span></footer>
-</main><script type="module" src="app.mjs"></script></body></html>
+<footer><span>16 VOICES / 4 PATTERNS / CC0 SAMPLES</span><span>BUILT IN BLOOD</span></footer>
+</main><script type="module" src="app.mjs"></script>
+</body></html>

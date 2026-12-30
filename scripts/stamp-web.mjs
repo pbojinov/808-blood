@@ -18,7 +18,7 @@ async function fingerprint(file, contents = undefined) {
 const wasmFile = await fingerprint('drum.wasm');
 const source = await readFile(join(output, 'app.mjs'), 'utf8');
 const moduleFile = await fingerprint('app.mjs', source.replace("fetch('drum.wasm')", `fetch('${wasmFile}')`));
-for (const [page, stylesheet] of [['index.html', 'style.css'], ['hardware.html', 'hardware.css']]) {
+for (const [page, stylesheet] of [['index.html', 'hardware.css'], ['grid.html', 'style.css'], ['hardware.html', 'hardware.css']]) {
   const cssFile = await fingerprint(stylesheet);
   const path = join(output, page);
   const html = await readFile(path, 'utf8');

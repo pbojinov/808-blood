@@ -51,7 +51,9 @@ uint32_t blood808_mode(void) {
 }
 
 uint32_t blood808_panel(void) {
-    return [NSProcessInfo.processInfo.arguments containsObject:@"--hardware-panel"] ? 1 : 0;
+    NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+    if ([args containsObject:@"--grid-panel"] || [args containsObject:@"--grid"]) return 0;
+    return 1;
 }
 
 uint32_t blood808_open(void) {
@@ -230,5 +232,31 @@ uint32_t blood808_roundtrip(const uint32_t *words, size_t count) {
         uint32_t result[STATE_WORDS] = {0};
         id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         return decodeState(json, result) && memcmp(words, result, sizeof result) == 0;
+    }
+}
+
+uint32_t blood808_title_rgba(uint8_t *pixels, size_t count, uint32_t width, uint32_t height) {
+    size_t needed = (size_t)width * (size_t)height * 4;
+    if (count < needed) return 0;
+    @autoreleasepool {
+        NSURL *url = [[NSBundle mainBundle] URLForResource:@"title" withExtension:@"png"];
+        if (!url) url = [NSURL fileURLWithPath:@"native/assets/title.png"];
+        NSImage *img = [[NSImage alloc] initWithContentsOfURL:url];
+        if (!img) return 0;
+        CGImageRef cg = [img CGImageForProposedRect:NULL context:NULL hints:nil];
+        if (!cg) return 0;
+        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (!cs) cs = CGColorSpaceCreateDeviceRGB();
+        memset(pixels, 0, needed);
+        CGContextRef ctx = CGBitmapContextCreate(
+            pixels, width, height, 8, (size_t)width * 4, cs,
+            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
+        );
+        CGColorSpaceRelease(cs);
+        if (!ctx) return 0;
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), cg);
+        CGContextRelease(ctx);
+        return 1;
     }
 }

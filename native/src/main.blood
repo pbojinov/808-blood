@@ -12,6 +12,7 @@ extern service NativeAudio {
     fn export_file(words: [u32]) -> u32 = "blood808_export"
     fn import_file(mut words: [u32]) -> u32 = "blood808_import"
     fn roundtrip(words: [u32]) -> u32 = "blood808_roundtrip"
+    fn title_rgba(mut pixels: [u8], width: u32, height: u32) -> u32 = "blood808_title_rgba"
 }
 
 const VOICES: [str; 16] = [
@@ -20,11 +21,33 @@ const VOICES: [str; 16] = [
     "Rim shot", "Claves", "Maracas", "Cowbell", "Cymbal",
 ]
 
+const PRESET_NAMES: [str; 4] = [
+    "PRESET: CLASSIC 808",
+    "PRESET: MIAMI BASS",
+    "PRESET: HOUSE 4X4",
+    "PRESET: ELECTRO FUNK",
+]
+
+const VOICE_KEY_CODES: [u32; 17] = [
+    113u32, 119u32, 101u32, 114u32, 116u32, 121u32, // q w e r t y
+    97u32, 115u32, 100u32, 102u32, 103u32, 104u32,  // a s d f g h
+    122u32, 120u32, 99u32, 118u32, 98u32,           // z x c v b
+]
+
+@derive(Copy, Eq)
+enum KnobId {
+    Tempo, Swing, Master, Accent, VoiceLevel(u64), VoicePitch(u64),
+}
+
 @derive(Copy, Eq)
 enum Msg {
-    Play, Stop, Starter, Clear, ExportFile, ImportFile, Panel, SelectVoice(u64), Bank(u64), Length(u32), Tempo(f32), Swing(f32), Master(f32),
+    Play, Stop, Starter, Clear, ClearVoice, Undo, CopyBank, PasteBank, ToggleChain, TapTempo,
+    ExportFile, ImportFile, Panel,
+    SelectVoice(u64), StepVoice(i32), AuditionSelected, MuteSelected, SoloSelected,
+    Bank(u64), Length(u32), Tempo(f32), TempoNudge(f32), Swing(f32), Master(f32), AccentLevel(f32),
     Hit(u64), Step { voice: u64, step: u32 }, Mute(u64), Solo(u64),
     Level { voice: u64, value: f32 }, Pitch { voice: u64, value: f32 },
+    KnobDragStart(KnobId), KnobDragMove { knob: KnobId, delta_norm: f32 },
 }
 
 @derive(Copy)
@@ -40,6 +63,7 @@ struct State {
     bpm: f32 = 120.0
     swing: f32 = 0.0
     master: f32 = 75.0
+    accent_level: f32 = 45.0
     levels: [f32; 16] = [85.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0]
     pitch: [f32; 16] = [0.0; 16]
     muted: [bool; 16] = [false; 16]
@@ -54,12 +78,158 @@ struct State {
     dirty: bool = false
     file_action: u32 = 0u32
     file_status: u32 = 0u32
-    hardware: bool = false
+    hardware: bool = true
     selected_voice: u64 = 0u64
+    voice_pulse: [f32; 17] = [0.0; 17]
+    pad_pulse: [f32; 16] = [0.0; 16]
+    beat_pulse: f32 = 0.0
+    tap_pulse: f32 = 0.0
+    last_anim_ns: u64 = 0u64
+    title_logo: ui.ImageId = ui.ImageId.none()
+    // Workflow features
+    chain: bool = false
+    has_undo: bool = false
+    undo_bank: u64 = 0u64
+    undo_pattern: Pattern = Pattern {}
+    has_clip: bool = false
+    clip_pattern: Pattern = Pattern {}
+    preset_ix: u64 = 0u64
+    tap_last_ns: u64 = 0u64
+    tap_intervals: [u64; 3] = [0u64; 3]
+    tap_count: u64 = 0u64
+    drag_origin: f32 = 0.0
+    toast_code: u32 = 0u32
+    toast_timer: f32 = 0.0
+}
+
+fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+fn round_f32(v: f32) -> f32 {
+    if v >= 0.0 { (v + 0.5).to_i32().to_f32() } else { (v - 0.5).to_i32().to_f32() }
+}
+
+fn save_undo(mut s: State) {
+    s.undo_bank = s.bank
+    s.undo_pattern = s.patterns[s.bank]
+    s.has_undo = true
+}
+
+fn set_toast(mut s: State, code: u32) {
+    s.toast_code = code
+    s.toast_timer = 1.6
+}
+
+fn pattern_has_hits(p: Pattern) -> bool {
+    for r in 0..16u64 {
+        if p.rows[r] != 0u32 { return true }
+    }
+    false
+}
+
+fn next_chain_bank(s: State) -> u64 {
+    for offset in 1..5u64 {
+        let cand = (s.bank + offset) % 4u64
+        if pattern_has_hits(s.patterns[cand]) { return cand }
+    }
+    (s.bank + 1u64) % 4u64
+}
+
+fn load_preset(mut s: State, ix: u64) {
+    let p = ix % 4u64
+    if p == 0u64 {
+        // Classic 808 (preserves exact starter beat on first press)
+        s.patterns[s.bank].rows = [
+            0x1111u32, 0x1010u32, 0x1010u32, 0x5555u32, 0x4040u32,
+            0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0x0080u32, 0u32, 0u32, 0u32, 0u32,
+            0x1111u32,
+        ]
+    } else if p == 1u64 {
+        // Miami Bass / 808 Electro
+        s.patterns[s.bank].rows = [
+            0x2409u32, 0x1010u32, 0x1000u32, 0xBBBBu32, 0x4040u32,
+            0u32, 0x0080u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0x0404u32, 0u32, 0x8248u32, 0x0001u32,
+            0x1409u32,
+        ]
+    } else if p == 2u64 {
+        // Four-on-the-Floor House
+        s.patterns[s.bank].rows = [
+            0x1111u32, 0x1010u32, 0x1010u32, 0xAAAAu32, 0x4444u32,
+            0u32, 0u32, 0u32, 0x0200u32, 0x0040u32, 0x0008u32, 0x8000u32, 0u32, 0x5555u32, 0u32, 0u32,
+            0x4444u32,
+        ]
+    } else {
+        // Syncopated Electro Funk
+        s.patterns[s.bank].rows = [
+            0x4821u32, 0x1010u32, 0x1010u32, 0x5D5Du32, 0x0200u32,
+            0x8000u32, 0x4000u32, 0u32, 0u32, 0x0400u32, 0x0080u32, 0x0040u32, 0x2008u32, 0u32, 0x0820u32, 0u32,
+            0x1011u32,
+        ]
+    }
+    s.patterns[s.bank].length = 16u32
 }
 
 fn starter(mut s: State) {
-    s.patterns[s.bank].rows = [0x1111u32, 0x1010u32, 0x1010u32, 0x5555u32, 0x4040u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0x0080u32, 0u32, 0u32, 0u32, 0u32, 0x1111u32]
+    load_preset(mut s, 0u64)
+}
+
+fn knob_value(s: State, k: KnobId) -> f32 {
+    match k {
+        .Tempo => s.bpm
+        .Swing => s.swing
+        .Master => s.master
+        .Accent => s.accent_level
+        .VoiceLevel(v) => if v < 16u64 { s.levels[v] } else { 60.0 }
+        .VoicePitch(v) => if v < 16u64 { s.pitch[v] } else { 0.0 }
+    }
+}
+
+fn apply_knob(mut s: State, k: KnobId, val: f32) {
+    match k {
+        .Tempo => s.bpm = clamp_f32(round_f32(val), 40.0, 240.0)
+        .Swing => s.swing = clamp_f32(round_f32(val), 0.0, 75.0)
+        .Master => s.master = clamp_f32(round_f32(val), 0.0, 100.0)
+        .Accent => s.accent_level = clamp_f32(round_f32(val), 0.0, 100.0)
+        .VoiceLevel(v) => if v < 16u64 { s.levels[v] = clamp_f32(round_f32(val), 0.0, 100.0) }
+        .VoicePitch(v) => if v < 16u64 { s.pitch[v] = clamp_f32(round_f32(val), -12.0, 12.0) }
+    }
+}
+
+fn knob_span(k: KnobId) -> f32 {
+    match k {
+        .Tempo => 200.0
+        .Swing => 75.0
+        .Master => 100.0
+        .Accent => 100.0
+        .VoiceLevel(_) => 100.0
+        .VoicePitch(_) => 24.0
+    }
+}
+
+fn handle_tap_tempo(mut s: State, now_ns: u64) {
+    s.tap_pulse = 1.0
+    if s.tap_last_ns > 0u64 && now_ns > s.tap_last_ns {
+        let dt = now_ns - s.tap_last_ns
+        // Reset tap history if > 2.0 seconds between taps or implausibly fast (< 150ms)
+        if dt > 2000000000u64 || dt < 150000000u64 {
+            s.tap_count = 0u64
+        } else {
+            let slot = s.tap_count % 3u64
+            s.tap_intervals[slot] = dt
+            s.tap_count = s.tap_count + 1u64
+            let n = if s.tap_count < 3u64 { s.tap_count } else { 3u64 }
+            let sum = 0u64
+            for k in 0..n { sum = sum + s.tap_intervals[k] }
+            let avg_ns = sum.to_f64() / n.to_f64()
+            let bpm_f = (60000000000.0 / avg_ns).to_f32()
+            s.bpm = clamp_f32(round_f32(bpm_f), 40.0, 240.0)
+            set_toast(mut s, 6u32)
+        }
+    } else {
+        s.tap_count = 0u64
+    }
+    s.tap_last_ns = now_ns
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -67,35 +237,189 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match msg {
         .Play => {
             if s.playing {
+                // True pause: keep next_step so resume continues seamlessly
                 s.playing = false
-                s.playhead = 16u32
                 s.stop_audio = true
+                s.beat_pulse = 0.0
             } else if s.audio_ready {
                 s.playing = true
-                s.next_step = 0u32
                 s.deadline = std.perf.now_ns()
             }
         }
-        .Stop => { s.playing = false; s.playhead = 16u32; s.stop_audio = true }
+        .Stop => {
+            s.playing = false
+            s.playhead = 16u32
+            s.next_step = 0u32
+            s.stop_audio = true
+            s.beat_pulse = 0.0
+        }
         .ExportFile => s.file_action = 1u32
-        .ImportFile => { s.file_action = 2u32; s.playing = false; s.playhead = 16u32; s.stop_audio = true }
+        .ImportFile => {
+            s.file_action = 2u32
+            s.playing = false
+            s.playhead = 16u32
+            s.next_step = 0u32
+            s.stop_audio = true
+            s.beat_pulse = 0.0
+        }
         .Panel => s.hardware = !s.hardware
-        .SelectVoice(i) => s.selected_voice = i
-        .Starter => starter(mut s)
-        .Clear => s.patterns[s.bank].rows = [0u32; 17]
+        .SelectVoice(i) => {
+            if i < 17u64 {
+                s.selected_voice = i
+                s.voice_pulse[i] = 0.75
+            }
+        }
+        .StepVoice(dir) => {
+            let cur = s.selected_voice.to_i32()
+            let next = (cur + dir + 17) % 17
+            s.selected_voice = next.to_u64()
+            s.voice_pulse[s.selected_voice] = 0.75
+        }
+        .AuditionSelected => {
+            if s.selected_voice < 16u64 {
+                s.audition = s.selected_voice
+                s.voice_pulse[s.selected_voice] = 1.0
+            }
+        }
+        .MuteSelected => {
+            if s.selected_voice < 16u64 { s.muted[s.selected_voice] = !s.muted[s.selected_voice] }
+        }
+        .SoloSelected => {
+            if s.selected_voice < 16u64 { s.solo[s.selected_voice] = !s.solo[s.selected_voice] }
+        }
+        .Starter => {
+            save_undo(mut s)
+            let ix = s.preset_ix % 4u64
+            load_preset(mut s, ix)
+            set_toast(mut s, 10u32 + ix.to_u32())
+            s.preset_ix = (ix + 1u64) % 4u64
+        }
+        .Clear => {
+            save_undo(mut s)
+            s.patterns[s.bank].rows = [0u32; 17]
+            set_toast(mut s, 1u32)
+        }
+        .ClearVoice => {
+            save_undo(mut s)
+            s.patterns[s.bank].rows[s.selected_voice] = 0u32
+            set_toast(mut s, 2u32)
+        }
+        .Undo => {
+            if s.has_undo {
+                let current = s.patterns[s.undo_bank]
+                s.patterns[s.undo_bank] = s.undo_pattern
+                s.undo_pattern = current
+                s.bank = s.undo_bank
+                set_toast(mut s, 3u32)
+            }
+        }
+        .CopyBank => {
+            s.clip_pattern = s.patterns[s.bank]
+            s.has_clip = true
+            set_toast(mut s, 4u32)
+        }
+        .PasteBank => {
+            if s.has_clip {
+                save_undo(mut s)
+                s.patterns[s.bank] = s.clip_pattern
+                s.next_step = s.next_step % s.patterns[s.bank].length
+                set_toast(mut s, 5u32)
+            }
+        }
+        .ToggleChain => {
+            s.chain = !s.chain
+            set_toast(mut s, if s.chain { 7u32 } else { 8u32 })
+        }
+        .TapTempo => handle_tap_tempo(mut s, std.perf.now_ns())
         .Bank(i) => { s.bank = i; s.next_step = s.next_step % s.patterns[i].length }
         .Length(n) => { s.patterns[s.bank].length = n; s.next_step = s.next_step % n }
-        .Tempo(n) => s.bpm = n
-        .Swing(n) => s.swing = n
-        .Master(n) => s.master = n
-        .Hit(i) => s.audition = i
-        .Step { voice, step } => s.patterns[s.bank].rows[voice] = drum.toggle(s.patterns[s.bank].rows[voice], step)
+        .Tempo(n) => s.bpm = clamp_f32(round_f32(n), 40.0, 240.0)
+        .TempoNudge(delta) => s.bpm = clamp_f32(round_f32(s.bpm + delta), 40.0, 240.0)
+        .Swing(n) => s.swing = clamp_f32(round_f32(n), 0.0, 75.0)
+        .Master(n) => s.master = clamp_f32(round_f32(n), 0.0, 100.0)
+        .AccentLevel(n) => s.accent_level = clamp_f32(round_f32(n), 0.0, 100.0)
+        .Hit(i) => { s.audition = i; if i < 17u64 { s.voice_pulse[i] = 1.0 } }
+        .Step { voice, step } => {
+            save_undo(mut s)
+            s.patterns[s.bank].rows[voice] = drum.toggle(s.patterns[s.bank].rows[voice], step)
+            if step < 16u32 { s.pad_pulse[step.to_u64()] = 1.0 }
+            if voice < 17u64 { s.voice_pulse[voice] = 0.6 }
+        }
         .Mute(i) => s.muted[i] = !s.muted[i]
         .Solo(i) => s.solo[i] = !s.solo[i]
-        .Level { voice, value } => s.levels[voice] = value
-        .Pitch { voice, value } => s.pitch[voice] = value
+        .Level { voice, value } => s.levels[voice] = clamp_f32(round_f32(value), 0.0, 100.0)
+        .Pitch { voice, value } => s.pitch[voice] = clamp_f32(round_f32(value), -12.0, 12.0)
+        .KnobDragStart(k) => {
+            s.drag_origin = knob_value(s, k)
+            s.dirty = false
+        }
+        .KnobDragMove { knob, delta_norm } => {
+            let target = s.drag_origin + delta_norm * knob_span(knob)
+            apply_knob(mut s, knob, target)
+        }
     }
     move cmds
+}
+
+fn status_label(s: State) -> str {
+    if !s.audio_ready { return "SAMPLES UNAVAILABLE" }
+    if s.toast_timer > 0.0 {
+        if s.toast_code == 1u32 { return "PATTERN CLEARED (⌘Z)" }
+        if s.toast_code == 2u32 { return "VOICE CLEARED (⌘Z)" }
+        if s.toast_code == 3u32 { return "UNDONE" }
+        if s.toast_code == 4u32 { return "BANK COPIED" }
+        if s.toast_code == 5u32 { return "BANK PASTED" }
+        if s.toast_code == 6u32 { return "TAP ${s.bpm.to_u32()} BPM" }
+        if s.toast_code == 7u32 { return "CHAIN MODE ON" }
+        if s.toast_code == 8u32 { return "CHAIN MODE OFF" }
+        if s.toast_code >= 10u32 && s.toast_code < 14u32 { return PRESET_NAMES[(s.toast_code - 10u32).to_u64()] }
+    }
+    if s.playing { if s.chain { "PLAYING · CHAIN" } else { "PLAYING" } }
+    else if s.file_status == 2u32 { "FILE ERROR" }
+    else if s.file_status == 1u32 { "SAVED / LOADED" }
+    else { "READY" }
+}
+
+fn bind_shortcuts(mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    let cmd = ui.Mods { cmd: true }
+    // Transport
+    v.key(.Space, none, .Play)
+    v.key(.Escape, none, .Stop)
+    v.key(.Char { ch: 45u32 }, none, .TempoNudge(-1.0))  // -
+    v.key(.Char { ch: 61u32 }, none, .TempoNudge(1.0))   // =
+    v.key(.Char { ch: 95u32 }, shift, .TempoNudge(-5.0)) // Shift+- (_)
+    v.key(.Char { ch: 43u32 }, shift, .TempoNudge(5.0))  // Shift+= (+)
+    v.key(.Char { ch: 116u32 }, cmd, .TapTempo)          // Cmd+T
+    // Pattern Banks 1-4
+    v.key(.Char { ch: 49u32 }, none, .Bank(0u64))
+    v.key(.Char { ch: 50u32 }, none, .Bank(1u64))
+    v.key(.Char { ch: 51u32 }, none, .Bank(2u64))
+    v.key(.Char { ch: 52u32 }, none, .Bank(3u64))
+    // Spatial 6x3 Voice Select hotkeys (Q-Y / A-H / Z-B)
+    for i in 0..17u64 {
+        v.key(.Char { ch: VOICE_KEY_CODES[i] }, none, .SelectVoice(i))
+    }
+    // Voice stepping & audition
+    v.key(.Char { ch: 91u32 }, none, .StepVoice(-1)) // [
+    v.key(.Char { ch: 93u32 }, none, .StepVoice(1))  // ]
+    v.key(.Up, none, .StepVoice(-6))
+    v.key(.Down, none, .StepVoice(6))
+    v.key(.Left, none, .StepVoice(-1))
+    v.key(.Right, none, .StepVoice(1))
+    v.key(.Enter, none, .AuditionSelected)
+    // Editing, Mute/Solo, Undo, Copy/Paste, View, Files
+    v.key(.Backspace, none, .ClearVoice)
+    v.key(.Backspace, cmd, .Clear)
+    v.key(.Char { ch: 122u32 }, cmd, .Undo)         // Cmd+Z
+    v.key(.Char { ch: 99u32 }, cmd, .CopyBank)      // Cmd+C
+    v.key(.Char { ch: 118u32 }, cmd, .PasteBank)    // Cmd+V
+    v.key(.Char { ch: 109u32 }, cmd, .MuteSelected) // Cmd+M
+    v.key(.Char { ch: 115u32 }, cmd, .SoloSelected) // Cmd+S
+    v.key(.Char { ch: 103u32 }, cmd, .Panel)        // Cmd+G
+    v.key(.Char { ch: 101u32 }, cmd, .ExportFile)   // Cmd+E
+    v.key(.Char { ch: 111u32 }, cmd, .ImportFile)   // Cmd+O
 }
 
 fn pack_state(s: State) -> [u32; 140] {
@@ -157,7 +481,7 @@ fn service_files(mut s: State) -> bool needs { NativeAudio } {
 }
 
 fn hit_gain(s: State, voice: u64, accent: u32) -> f64 {
-    drum.gain(s.levels[voice].to_f64() / 100.0, accent, 0.45) * s.master.to_f64() / 100.0 * 0.55
+    drum.gain(s.levels[voice].to_f64() / 100.0, accent, s.accent_level.to_f64() / 100.0) * s.master.to_f64() / 100.0 * 0.55
 }
 
 fn audible(s: State, voice: u64) -> bool {
@@ -186,22 +510,124 @@ fn service_audio(mut s: State) -> bool needs { NativeAudio } {
     // Open hats precede closed hats for simultaneous hits.
     let order: [u64; 16] = [0u64, 1u64, 2u64, 4u64, 3u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64]
     for voice in order {
-        if audible(s, voice) && drum.hit(p.rows[voice], current) == 1u32 { hit_voice(s, voice, accent) }
+        if audible(s, voice) && drum.hit(p.rows[voice], current) == 1u32 {
+            hit_voice(s, voice, accent)
+            s.voice_pulse[voice] = if accent == 1u32 { 1.0 } else { 0.85 }
+        }
     }
+    if accent == 1u32 { s.voice_pulse[16] = 1.0 }
+    if current < 16u32 {
+        let sel_hit = drum.hit(p.rows[s.selected_voice], current) == 1u32
+        s.pad_pulse[current.to_u64()] = if sel_hit { 1.0 } else { 0.4 }
+    }
+    s.beat_pulse = if current % 4u32 == 0u32 { 1.0 } else { 0.55 }
     let duration = (drum.interval(s.bpm.to_f64(), s.swing.to_f64() / 100.0, current) * 1000000000.0).to_u64()
     s.deadline = if now - s.deadline > duration { now + duration } else { s.deadline + duration }
     s.playhead = current
-    s.next_step = drum.next(current, p.length)
+    let nxt = drum.next(current, p.length)
+    if s.chain && nxt == 0u32 {
+        s.bank = next_chain_bank(s)
+    }
+    s.next_step = nxt
     true
 }
 
+fn service_animation(mut s: State) -> bool {
+    let now = std.perf.now_ns()
+    if s.last_anim_ns == 0u64 { s.last_anim_ns = now }
+    let dt_ns = if now > s.last_anim_ns { now - s.last_anim_ns } else { 0u64 }
+    s.last_anim_ns = now
+    let dt = dt_ns.to_f64().to_f32() / 1000000000.0
+    let clamped = if dt > 0.05 { 0.05 } else { dt }
+    let decay = if clamped * 6.2 >= 1.0 { 0.0 } else { 1.0 - clamped * 6.2 }
+    let active = false
+    for i in 0..17u64 {
+        if s.voice_pulse[i] > 0.0 {
+            let next = s.voice_pulse[i] * decay
+            s.voice_pulse[i] = if next < 0.015 { 0.0 } else { next }
+            active = true
+        }
+    }
+    for j in 0..16u64 {
+        if s.pad_pulse[j] > 0.0 {
+            let next = s.pad_pulse[j] * decay
+            s.pad_pulse[j] = if next < 0.015 { 0.0 } else { next }
+            active = true
+        }
+    }
+    if s.beat_pulse > 0.0 {
+        let next = s.beat_pulse * decay
+        s.beat_pulse = if next < 0.015 { 0.0 } else { next }
+        active = true
+    }
+    if s.tap_pulse > 0.0 {
+        let next = s.tap_pulse * decay
+        s.tap_pulse = if next < 0.015 { 0.0 } else { next }
+        active = true
+    }
+    if s.toast_timer > 0.0 {
+        let next = s.toast_timer - clamped
+        s.toast_timer = if next <= 0.0 { 0.0 } else { next }
+        active = true
+    }
+    active
+}
+
+fn color_lift(c: ui.Color, t: f32) -> ui.Color {
+    ui.Color.mix_srgb(c, ui.Color.from_rgb(0xffffffu32, 1.0), t)
+}
+
+fn color_shade(c: ui.Color, t: f32) -> ui.Color {
+    ui.Color.mix_srgb(c, ui.Color.from_rgb(0x000000u32, 1.0), t)
+}
+
+fn ui_spring() -> ui.Transition {
+    ui.Transition.Curve(motion.Spring { duration: 0.14, bounce: 0.2 })
+}
+
 fn control_style(mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
+    let base = ui.Color.from_rgb(if active { 0xfb743au32 } else { 0x353b3cu32 }, 1.0)
+    let border_c = ui.Color.from_rgb(if active { 0xffb38au32 } else { 0x575d5eu32 }, 1.0)
     v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(if active { 0xfb743au32 } else { 0x303536u32 }, 1.0))
-        color: .Some(ui.Color.from_rgb(if active { 0x141719u32 } else { 0xe6e3dau32 }, 1.0))
+        bg: .Some(base)
+        hover_bg: .Some(color_lift(base, 0.12))
+        pressed_bg: .Some(color_shade(base, 0.18))
+        gradient: .Some(ui.Gradient { from: color_lift(base, 0.1), to: color_shade(base, 0.14), vertical: true, rim_alpha: if active { 0.35 } else { 0.2 } })
+        color: .Some(ui.Color.from_rgb(if active { 0x141719u32 } else { 0xece8dfu32 }, 1.0))
+        border: .Some(border_c)
+        hover_border: .Some(color_lift(border_c, 0.25))
+        pressed_border: .Some(color_shade(border_c, 0.15))
+        border_w: 1.0
         radius: 6.0
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.45
         pad: ui.Insets.xy(10.0, 5.0)
         font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        transition: ui_spring()
+    })
+}
+
+fn small_toggle_style(mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
+    let base = ui.Color.from_rgb(if active { 0xfb743au32 } else { 0x353b3cu32 }, 1.0)
+    let border_c = ui.Color.from_rgb(if active { 0xffb38au32 } else { 0x575d5eu32 }, 1.0)
+    v.style(ui.Style {
+        bg: .Some(base)
+        hover_bg: .Some(color_lift(base, 0.14))
+        pressed_bg: .Some(color_shade(base, 0.18))
+        gradient: .Some(ui.Gradient { from: color_lift(base, 0.1), to: color_shade(base, 0.14), vertical: true, rim_alpha: if active { 0.35 } else { 0.2 } })
+        color: .Some(ui.Color.from_rgb(if active { 0x141719u32 } else { 0xece8dfu32 }, 1.0))
+        border: .Some(border_c)
+        hover_border: .Some(color_lift(border_c, 0.25))
+        border_w: 1.0
+        radius: 5.0
+        shadow_blur: 3.0
+        shadow_dy: 1.5
+        shadow_alpha: 0.4
+        text_align: .Some(.Center)
+        pad: ui.Insets.zero()
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        transition: ui_spring()
     })
 }
 
@@ -214,99 +640,570 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     if s.hardware { draw_console(s, mut v) } else { draw_grid(s, mut v) }
 }
 
-fn draw_grid(s: State, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x171a1bu32, 1.0)), pad: ui.Insets.all(20.0) })
-    let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xfb743au32, 1.0)), font: ui.Font.sized(33.0, ui.FACE_SEMIBOLD) })
-    let small = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xa4a6a0u32, 1.0)), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
-    let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x212526u32, 1.0)), radius: 10.0, pad: ui.Insets.all(12.0) })
-    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
-        v.row("header", ui.Box.row(12.0)) { mut v =>
-            v.text("name", "808 / BLOOD", title)
-            v.space()
-            control(mut v, "panel", "Console edition", false, .Panel)
-            v.text("status", if !s.audio_ready { "Samples unavailable" } else if s.playing { "PLAYING" } else if s.file_status == 2u32 { "FILE ERROR" } else if s.file_status == 1u32 { "PATTERNS SAVED / LOADED" } else { "READY" }, small)
+fn grid_fader(mut v: ui.View<Msg>, key: str, label: str, value: f32, lo: f32, hi: f32, width: f32, fill_rgb: u32, bipolar: bool, change: |f32| -> Msg) {
+    let spec = ui.kit.SliderSpec { min: lo, max: hi, step: 1.0, width: width }
+    let ratio = ui.kit.slider_ratio(value, spec)
+    let h = 24.0
+    v.stack(key, ui.Box.fixed(width, h)) { mut v =>
+        let hit_st = v.style(ui.Style {
+            bg: .Some(ui.Color.from_rgb(0x131514u32, 1.0))
+            hover_bg: .Some(ui.Color.from_rgb(0x1a1d1bu32, 1.0))
+            border: .Some(ui.Color.from_rgb(0x343734u32, 1.0))
+            hover_border: .Some(ui.Color.from_rgb(0x7c7e78u32, 1.0))
+            border_w: 1.0
+            radius: 3.0
+            transition: ui_spring()
+        })
+        v.button_box("track", "", .Fill, .Fill, hit_st, change(ui.kit.slider_step_by(value, 1, spec)))
+        v.describe_label(label)
+        v.describe_u64(0u8, (ratio * 100.0).to_u64())
+        v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+            if ev.kind is .Cancel { return .None }
+            .Some(change(ui.kit.slider_from_ratio(ev.ratio_x(), spec)))
+        })
+        v.on_key(.Left, ui.Mods {}, change(ui.kit.slider_step_by(value, -1, spec)))
+        v.on_key(.Down, ui.Mods {}, change(ui.kit.slider_step_by(value, -1, spec)))
+        v.on_key(.Right, ui.Mods {}, change(ui.kit.slider_step_by(value, 1, spec)))
+        v.on_key(.Up, ui.Mods {}, change(ui.kit.slider_step_by(value, 1, spec)))
+        v.on_key(.Home, ui.Mods {}, change(lo))
+        v.on_key(.End, ui.Mods {}, change(hi))
+        v.canvas("rail", ui.Size { w: width, h: h }) { mut c, _ =>
+            let pad_x = 7.0
+            let span = width - pad_x * 2.0
+            let cy = h * 0.5
+            let tx = pad_x + ratio * span
+            // Roland-style slim dark fader slot with subtle tick pips
+            c.line(ui.canvas.Pt { x: pad_x, y: cy }, ui.canvas.Pt { x: width - pad_x, y: cy }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x060707u32, 1.0), width: 3.5 })
+            c.line(ui.canvas.Pt { x: pad_x, y: cy + 2.0 }, ui.canvas.Pt { x: width - pad_x, y: cy + 2.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x3a3d3cu32, 0.65), width: 1.0 })
+            let mid_x = pad_x + span * 0.5
+            c.line(ui.canvas.Pt { x: mid_x, y: 4.5 }, ui.canvas.Pt { x: mid_x, y: 6.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x7c807cu32, 0.85), width: 1.2 })
+            if bipolar {
+                if tx > mid_x + 0.5 || tx < mid_x - 0.5 {
+                    c.line(ui.canvas.Pt { x: mid_x, y: cy }, ui.canvas.Pt { x: tx, y: cy }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(fill_rgb, 0.9), width: 2.2 })
+                }
+            } else if ratio > 0.01 {
+                c.line(ui.canvas.Pt { x: pad_x, y: cy }, ui.canvas.Pt { x: tx, y: cy }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(fill_rgb, 0.88), width: 2.2 })
+            }
+            // Crisp vertical silver-trimmed Roland fader thumb
+            c.line(ui.canvas.Pt { x: tx, y: 4.5 }, ui.canvas.Pt { x: tx, y: h - 3.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x000000u32, 0.75), width: 9.0 })
+            c.line(ui.canvas.Pt { x: tx, y: 3.5 }, ui.canvas.Pt { x: tx, y: h - 3.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x9ca2a6u32, 1.0), width: 7.0 })
+            c.line(ui.canvas.Pt { x: tx, y: 4.5 }, ui.canvas.Pt { x: tx, y: h - 4.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x282b2du32, 1.0), width: 5.0 })
+            c.line(ui.canvas.Pt { x: tx, y: 5.0 }, ui.canvas.Pt { x: tx, y: h - 5.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xeaeceeu32, 0.95), width: 1.5 })
         }
-        v.row("transport", ui.Box { gap: 12.0, align: .Center, style: panel }) { mut v =>
-            control(mut v, "play", if s.playing { "Pause" } else { "Play" }, true, .Play)
-            control(mut v, "stop", "Stop", false, .Stop)
-            v.text("bpm", "${s.bpm.to_u32()} BPM", small)
-            ui.kit.slider(mut v, "tempo", "Tempo", s.bpm, ui.kit.SliderSpec { min: 40.0, max: 240.0, step: 1.0, width: 110.0 }, .Dark, |n| .Tempo(n))
-            v.text("swing-label", "Swing ${s.swing.to_u32()}%", small)
-            ui.kit.slider(mut v, "swing", "Swing", s.swing, ui.kit.SliderSpec { min: 0.0, max: 75.0, step: 1.0, width: 85.0 }, .Dark, |n| .Swing(n))
-            v.text("master-label", "Master ${s.master.to_u32()}%", small)
-            ui.kit.slider(mut v, "master", "Master", s.master, ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 1.0, width: 85.0 }, .Dark, |n| .Master(n))
+        v.decorative()
+    }
+}
+
+fn grid_ms_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, active_rgb: u32, msg: Msg) {
+    // Roland Cloud brushed metallic-pewter M / S hardware toggles
+    let base = ui.Color.from_rgb(if active { active_rgb } else { 0x626668u32 }, 1.0)
+    let border_c = ui.Color.from_rgb(if active { 0xffd0d4u32 } else { 0x8a8f92u32 }, 1.0)
+    let st = v.style(ui.Style {
+        bg: .Some(base)
+        hover_bg: .Some(color_lift(base, 0.14))
+        pressed_bg: .Some(color_shade(base, 0.18))
+        gradient: .Some(ui.Gradient { from: color_lift(base, 0.16), to: color_shade(base, 0.22), vertical: true, rim_alpha: 0.35 })
+        border: .Some(border_c)
+        hover_border: .Some(color_lift(border_c, 0.25))
+        border_w: 1.0
+        radius: 3.0
+        shadow_blur: 2.5
+        shadow_dy: 1.5
+        shadow_alpha: 0.5
+        transition: ui_spring()
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(if active { 0xfff8f8u32 } else { 0x16181au32 }, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font { size_pt: 9.5, face: ui.FACE_BOLD, explicit_face: true }
+    })
+    v.stack(key, ui.Box.fixed(22.0, 24.0)) { mut v =>
+        v.button_box("btn", "", .Fill, .Fill, st, msg)
+        v.describe_label(label)
+        v.col("lbl", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.text("t", label, txt_st)
         }
-        v.row("patterns", ui.Box { gap: 8.0, align: .Center, style: panel }) { mut v =>
-            for i in 0..4u64 { control(mut v, "bank${i}", "Pattern ${i + 1u64}", s.bank == i, .Bank(i)) }
-            v.space()
-            v.text("length", "Steps", small)
-            for n in [4u32, 8u32, 12u32, 16u32] { control(mut v, "length${n}", "${n}", s.patterns[s.bank].length == n, .Length(n)) }
-            control(mut v, "starter", "Starter beat", false, .Starter)
-            control(mut v, "clear", "Clear", false, .Clear)
-            control(mut v, "export", "Export", false, .ExportFile)
-            control(mut v, "import", "Import", false, .ImportFile)
+    }
+}
+
+fn grid_step_pad(mut v: ui.View<Msg>, s: State, i: u64, j: u32) {
+    let selected = drum.hit(s.patterns[s.bank].rows[i], j) == 1u32
+    let current = s.playing && s.playhead == j
+    let downbeat = j % 4u32 == 0u32
+    let grp = j / 4u32
+    // Roland Cloud 4-zone brushed stone-pewter unlit pads with brighter vertical downbeat columns on 1, 5, 9, 13
+    let unlit_rgb = if grp == 0u32 {
+        if downbeat { 0x7c868eu32 } else { 0x5c646au32 }
+    } else if grp == 1u32 {
+        if downbeat { 0x7c8276u32 } else { 0x5d6259u32 }
+    } else if grp == 2u32 {
+        if downbeat { 0x89846eu32 } else { 0x676354u32 }
+    } else {
+        if downbeat { 0x8a826fu32 } else { 0x696356u32 }
+    }
+    // Backlit glowing ruby-crimson silicone pads (with warm gold-coral tint on Accent row)
+    let lit_rgb = if i == 16u64 { 0xf4565eu32 } else { 0xe8424eu32 }
+    let base_c = ui.Color.from_rgb(if selected { lit_rgb } else { unlit_rgb }, 1.0)
+    let flash = if current && selected { 0.36 } else if current { 0.22 } else { 0.0 }
+    let cell_c = color_lift(base_c, flash)
+    let grad_from = if selected {
+        color_lift(cell_c, 0.26)
+    } else {
+        color_lift(cell_c, if downbeat { 0.16 } else { 0.1 })
+    }
+    let grad_to = if selected {
+        color_shade(cell_c, 0.22)
+    } else {
+        color_shade(cell_c, 0.24)
+    }
+    let border_c = if current {
+        ui.Color.from_rgb(0xffffffu32, 1.0)
+    } else if selected {
+        ui.Color.from_rgb(0xff9aa0u32, 1.0)
+    } else if downbeat {
+        ui.Color.from_rgb(0xa4aaa2u32, 1.0)
+    } else {
+        ui.Color.from_rgb(0x363936u32, 1.0)
+    }
+    let st = v.style(ui.Style {
+        bg: .Some(cell_c)
+        hover_bg: .Some(color_lift(cell_c, 0.16))
+        pressed_bg: .Some(color_shade(cell_c, 0.18))
+        gradient: .Some(ui.Gradient {
+            from: grad_from
+            to: grad_to
+            vertical: true
+            rim_alpha: if selected { 0.58 } else if downbeat { 0.34 } else { 0.22 }
+        })
+        radius: 3.5
+        border_w: if current { 2.0 } else if selected { 1.3 } else { 1.0 }
+        border: .Some(border_c)
+        hover_border: .Some(ui.Color.from_rgb(0xffe8e8u32, 1.0))
+        shadow_blur: if selected { 7.0 } else { 2.0 }
+        shadow_dy: if selected { 2.0 } else { 1.5 }
+        shadow_alpha: if selected { 0.65 } else { 0.42 }
+        scale: if current && selected { 1.07 } else { 1.0 }
+        opacity: if j >= s.patterns[s.bank].length { 0.32 } else { 1.0 }
+        animate: true
+        transition: ui_spring()
+    })
+    // Subtle vertical beat-rail housing on columns 1, 5, 9, 13 (Roland Cloud signature look!)
+    let rail_bg = if grp == 0u32 { 0x353c40u32 } else if grp == 1u32 { 0x363a33u32 } else if grp == 2u32 { 0x3d3b31u32 } else { 0x3e3a31u32 }
+    if downbeat {
+        let rail_st = v.style(ui.Style {
+            bg: .Some(ui.Color.from_rgb(rail_bg, 0.85))
+            radius: 2.0
+            pad: ui.Insets.xy(1.5, 1.0)
+        })
+        v.row("step${j}", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: rail_st }) { mut v =>
+            v.button_box("pad", "", .Fill, .Fill, st, .Step { voice: i, step: j })
+            v.describe_label("Step ${j + 1u32}")
         }
-        v.scroll("sequencer", ui.Box { h: .Fill, gap: 4.0, style: panel }) { mut v =>
-            v.row("columns", ui.Box.row(4.0)) { mut v =>
-                v.text_box("instrument", "INSTRUMENT", .Fixed { pt: 108.0 }, .Hug, small)
-                v.text_box("mute", "M", .Fixed { pt: 27.0 }, .Hug, small)
-                v.text_box("solo", "S", .Fixed { pt: 27.0 }, .Hug, small)
-                v.text_box("level", "LEVEL", .Fixed { pt: 66.0 }, .Hug, small)
-                v.text_box("pitch", "TUNE", .Fixed { pt: 66.0 }, .Hug, small)
-                for j in 0..16u32 {
-                    v.text_box("head${j}", "${j + 1u32}", .Fixed { pt: 31.0 }, .Hug, small)
+    } else {
+        v.row("step${j}", ui.Box { w: .Fixed { pt: 31.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(0.0, 1.0) }) { mut v =>
+            v.button_box("pad", "", .Fill, .Fill, st, .Step { voice: i, step: j })
+            v.describe_label("Step ${j + 1u32}")
+        }
+    }
+}
+
+fn draw_grid_row(mut v: ui.View<Msg>, s: State, i: u64, val_mono: ui.StyleId) {
+    let vp = s.voice_pulse[i]
+    let has_hits = s.patterns[s.bank].rows[i] != 0u32
+    v.row_ix(i, ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        if i == 16u64 {
+            // Roland Cloud top TOTAL ACCENT slate-blue channel bar + inline 1-4 bank pips + Accent level fader
+            let acc_bar = v.style(ui.Style {
+                bg: .Some(ui.Color.from_rgb(0x424756u32, 1.0))
+                gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x525868u32, 1.0), to: ui.Color.from_rgb(0x323644u32, 1.0), vertical: true, rim_alpha: 0.28 })
+                border: .Some(ui.Color.from_rgb(0x6d7488u32, 1.0))
+                border_w: 1.0
+                radius: 3.0
+                pad: ui.Insets.xy(7.0, 0.0)
+            })
+            let acc_txt = v.style(ui.Style {
+                color: .Some(ui.Color.from_rgb(0xe8ecf6u32, 1.0))
+                font: ui.Font { size_pt: 9.5, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.0 }
+            })
+            v.row("acc_bar", ui.Box { w: .Fixed { pt: 156.0 }, h: .Fixed { pt: 24.0 }, align: .Center, style: acc_bar }) { mut v =>
+                v.text("accent", "TOTAL ACCENT", acc_txt)
+                v.space()
+                v.text("acc_pct", "${s.accent_level.to_u32()}%", val_mono)
+            }
+            // Bank indicators 1-4 for Accent track
+            v.row("acc_banks", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 24.0 }, gap: 3.0, align: .Center, justify: .Center }) { mut v =>
+                for b in 0..4u64 {
+                    let b_on = s.patterns[b].rows[16] != 0u32
+                    let b_cur = s.bank == b
+                    let b_st = v.style(ui.Style {
+                        color: .Some(ui.Color.from_rgb(if b_cur { 0xff4e5au32 } else if b_on { 0xc8ccbeu32 } else { 0x454846u32 }, 1.0))
+                        font: ui.Font { size_pt: 9.5, face: ui.FACE_TABULAR_MONO, explicit_face: true }
+                    })
+                    v.text("b${b}", "${b + 1u64}", b_st)
                 }
             }
-            for i in 0..17u64 {
-                v.row_ix(i, ui.Box.row(4.0)) { mut v =>
-                    if i < 16u64 {
-                        let voice = control_style(mut v, false)
-                        v.button_box("voice", VOICES[i], .Fixed { pt: 108.0 }, .Fixed { pt: 25.0 }, voice, .Hit(i))
-                        let m = control_style(mut v, s.muted[i])
-                        v.button_box("mute", "M", .Fixed { pt: 27.0 }, .Fixed { pt: 25.0 }, m, .Mute(i))
-                        let solo = control_style(mut v, s.solo[i])
-                        v.button_box("solo", "S", .Fixed { pt: 27.0 }, .Fixed { pt: 25.0 }, solo, .Solo(i))
-                        ui.kit.slider(mut v, "level", "Level", s.levels[i], ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 1.0, width: 66.0 }, .Dark, |n| .Level { voice: i, value: n })
-                        ui.kit.slider(mut v, "pitch", "Tune", s.pitch[i], ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 1.0, width: 66.0 }, .Dark, |n| .Pitch { voice: i, value: n })
-                    } else {
-                        v.text_box("accent", "Accent", .Fixed { pt: 310.0 }, .Hug, small)
-                    }
-                    for j in 0..16u32 {
-                        let selected = drum.hit(s.patterns[s.bank].rows[i], j) == 1u32
-                        let color = if !selected { 0x393e3eu32 } else if i == 16u64 { 0xf4d970u32 } else if j < 4u32 { 0xfb743au32 } else if j < 8u32 { 0xe5b65eu32 } else if j < 12u32 { 0xdc815du32 } else { 0xc7c8a5u32 }
-                        let st = v.style(ui.Style {
-                            bg: .Some(ui.Color.from_rgb(color, 1.0))
-                            radius: 4.0
-                            border_w: if s.playing && s.playhead == j { 2.0 } else { 1.0 }
-                            border: .Some(ui.Color.from_rgb(if s.playing && s.playhead == j { 0xffffffu32 } else { 0x575956u32 }, 1.0))
-                            opacity: if j >= s.patterns[s.bank].length { 0.4 } else { 1.0 }
-                            pad: ui.Insets.zero()
+            grid_fader(mut v, "accent_lvl", "Accent Level", s.accent_level, 0.0, 100.0, 146.0, 0xf25864u32, false, |n| .AccentLevel(n))
+        } else {
+            let is_muted = s.muted[i]
+            let vbase = ui.Color.mix_srgb(ui.Color.from_rgb(0x1b1d1cu32, 1.0), ui.Color.from_rgb(0xe8424eu32, 1.0), vp * 0.55)
+            let vborder = ui.Color.mix_srgb(ui.Color.from_rgb(if has_hits { 0x525654u32 } else { 0x353836u32 }, 1.0), ui.Color.from_rgb(0xff9ca4u32, 1.0), vp)
+            let vbtn_st = v.style(ui.Style {
+                bg: .Some(vbase)
+                hover_bg: .Some(color_lift(vbase, 0.12))
+                pressed_bg: .Some(color_shade(vbase, 0.16))
+                gradient: .Some(ui.Gradient { from: color_lift(vbase, 0.1), to: color_shade(vbase, 0.16), vertical: true, rim_alpha: 0.18 })
+                border: .Some(vborder)
+                hover_border: .Some(ui.Color.from_rgb(0xb4b8b0u32, 1.0))
+                border_w: 1.0
+                radius: 3.0
+                opacity: if is_muted { 0.5 } else { 1.0 }
+                transition: ui_spring()
+            })
+            let name_st = v.style(ui.Style {
+                color: .Some(ui.Color.from_rgb(if vp > 0.25 { 0xffffffu32 } else if has_hits { 0xe8e4d8u32 } else { 0x9ea29au32 }, 1.0))
+                font: ui.Font { size_pt: 9.2, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 0.8 }
+            })
+            // Channel nameplate + inline 1 2 3 4 bank presence strip (Roland Cloud A-H style!)
+            v.stack("voice_wrap", ui.Box.fixed(156.0, 24.0)) { mut v =>
+                v.button_box("voice", "", .Fill, .Fill, vbtn_st, .Hit(i))
+                v.describe_label("Audition ${VOICES[i]}")
+                v.row("v_inner", ui.Box { w: .Fill, h: .Fill, gap: 4.0, align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+                    v.decorative()
+                    v.text("lbl", VOICE_UPPER[i], name_st)
+                    v.space()
+                    for b in 0..4u64 {
+                        let b_on = s.patterns[b].rows[i] != 0u32
+                        let b_cur = s.bank == b
+                        let b_st = v.style(ui.Style {
+                            color: .Some(ui.Color.from_rgb(if b_cur && b_on { 0xff4e5au32 } else if b_cur { 0xbc464eu32 } else if b_on { 0xbec2b6u32 } else { 0x3b3e3cu32 }, 1.0))
+                            font: ui.Font { size_pt: 8.8, face: ui.FACE_TABULAR_MONO, explicit_face: true }
                         })
-                        v.button_box("step${j}", if selected { "●" } else { "·" }, .Fixed { pt: 31.0 }, .Fixed { pt: 25.0 }, st, .Step { voice: i, step: j })
+                        v.text("b${b}", "${b + 1u64}", b_st)
+                    }
+                }
+            }
+            grid_ms_button(mut v, "mute", "M", s.muted[i], 0xe23c48u32, .Mute(i))
+            grid_ms_button(mut v, "solo", "S", s.solo[i], 0x4ec46au32, .Solo(i))
+            grid_fader(mut v, "level", "Level", s.levels[i], 0.0, 100.0, 71.0, 0xe8424eu32, false, |n| .Level { voice: i, value: n })
+            grid_fader(mut v, "pitch", "Tune", s.pitch[i], -12.0, 12.0, 71.0, 0xd8dce0u32, true, |n| .Pitch { voice: i, value: n })
+        }
+        // 4 beat groups (1-4 | 5-8 | 9-12 | 13-16) with crisp horizontal beat separation
+        v.row("steps", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+            for grp in 0..4u32 {
+                v.row_ix(grp.to_u64(), ui.Box { gap: 2.5, align: .Center }) { mut v =>
+                    for off in 0..4u32 {
+                        grid_step_pad(mut v, s, i, grp * 4u32 + off)
                     }
                 }
             }
         }
-        v.text("footer", "Click a step to program  •  Click a voice to audition  •  CC0 samples / native macOS", small)
+    }
+}
+
+fn draw_grid(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1f211du32, 1.0))
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(0x282b26u32, 1.0)
+            to: ui.Color.from_rgb(0x171916u32, 1.0)
+            vertical: true
+            rim_alpha: 0.14
+        })
+        border: .Some(ui.Color.from_rgb(0x10110fu32, 1.0))
+        border_w: 2.0
+        pad: ui.Insets { left: 18.0, top: 34.0, right: 18.0, bottom: 12.0 }
+    })
+    let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xe99b50u32, 1.0)), font: ui.Font.sized(31.0, ui.FACE_SEMIBOLD) })
+    let label = console_label(mut v)
+    let subtitle_silk = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x9a9685u32, 1.0))
+        font: ui.Font { size_pt: 9.5, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.6 }
+    })
+    let upper_bar = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x191b19u32, 1.0))
+        gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x212321u32, 1.0), to: ui.Color.from_rgb(0x151715u32, 1.0), vertical: true, rim_alpha: 0.14 })
+        border: .Some(ui.Color.from_rgb(0x454844u32, 1.0))
+        border_w: 1.2
+        radius: 6.0
+        shadow_blur: 6.0
+        shadow_dy: 2.5
+        shadow_alpha: 0.45
+        pad: ui.Insets.xy(12.0, 6.0)
+    })
+    let matrix_deck = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1d201eu32, 1.0))
+        gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x272a28u32, 1.0), to: ui.Color.from_rgb(0x171917u32, 1.0), vertical: true, rim_alpha: 0.18 })
+        border: .Some(ui.Color.from_rgb(0x525652u32, 1.0))
+        border_w: 1.3
+        radius: 7.0
+        shadow_blur: 8.0
+        shadow_dy: 3.0
+        shadow_alpha: 0.5
+        pad: ui.Insets.xy(11.0, 8.0)
+    })
+    let matrix_well = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x111211u32, 1.0))
+        border: .Some(ui.Color.from_rgb(0x3c403cu32, 1.0))
+        border_w: 1.2
+        radius: 5.0
+        pad: ui.Insets.xy(7.0, 6.0)
+    })
+    let lcd_border = ui.Color.mix_srgb(ui.Color.from_rgb(0x4c5146u32, 1.0), ui.Color.from_rgb(0x9ee068u32, 1.0), s.beat_pulse * 0.45)
+    let mini_vfd = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x09120du32, 1.0))
+        gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x112017u32, 1.0), to: ui.Color.from_rgb(0x060d09u32, 1.0), vertical: true, rim_alpha: 0.16 })
+        border: .Some(lcd_border)
+        border_w: 1.4
+        radius: 4.0
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    let val_mono = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xe8dfc8u32, 1.0))
+        font: ui.Font { size_pt: 10.0, face: ui.FACE_TABULAR_MONO, explicit_face: true, letter_spacing: 0.5 }
+    })
+    let col_hdr = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xb2ad9au32, 1.0))
+        font: ui.Font { size_pt: 9.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.1 }
+    })
+    let step_hdr = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xc8ccc4u32, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font { size_pt: 9.5, face: ui.FACE_TABULAR_MONO, explicit_face: true }
+    })
+    let step_hdr_downbeat = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x141614u32, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font { size_pt: 9.5, face: ui.FACE_BOLD, explicit_face: true }
+    })
+    let play_base = ui.Color.from_rgb(if s.playing { 0xf26320u32 } else { 0xf2b22cu32 }, 1.0)
+    let play_st = v.style(ui.Style {
+        bg: .Some(play_base)
+        hover_bg: .Some(color_lift(play_base, 0.12))
+        pressed_bg: .Some(color_shade(play_base, 0.18))
+        gradient: .Some(ui.Gradient { from: color_lift(play_base, 0.2), to: color_shade(play_base, 0.2), vertical: true, rim_alpha: 0.5 })
+        color: .Some(ui.Color.from_rgb(0x181106u32, 1.0))
+        border: .Some(ui.Color.from_rgb(0xffe49au32, 1.0))
+        hover_border: .Some(ui.Color.from_rgb(0xfff4d0u32, 1.0))
+        border_w: 1.3
+        radius: 4.0
+        shadow_blur: 5.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.62
+        pad: ui.Insets.xy(12.0, 5.5)
+        font: ui.Font { size_pt: 10.5, face: ui.FACE_BOLD, explicit_face: true, letter_spacing: 1.0 }
+        transition: ui_spring()
+    })
+    let tap_base = ui.Color.mix_srgb(ui.Color.from_rgb(0xd49d28u32, 1.0), ui.Color.from_rgb(0xfff09au32, 1.0), s.tap_pulse * 0.65)
+    let tap_st = v.style(ui.Style {
+        bg: .Some(tap_base)
+        hover_bg: .Some(color_lift(tap_base, 0.14))
+        pressed_bg: .Some(color_shade(tap_base, 0.18))
+        gradient: .Some(ui.Gradient { from: color_lift(tap_base, 0.2), to: color_shade(tap_base, 0.2), vertical: true, rim_alpha: 0.45 })
+        color: .Some(ui.Color.from_rgb(0x181106u32, 1.0))
+        border: .Some(ui.Color.from_rgb(0xf4d278u32, 1.0))
+        border_w: 1.2
+        radius: 4.0
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.55
+        pad: ui.Insets.xy(10.0, 5.5)
+        font: ui.Font { size_pt: 10.5, face: ui.FACE_BOLD, explicit_face: true, letter_spacing: 0.9 }
+        transition: ui_spring()
+    })
+
+    v.col("root", ui.Box { h: .Fill, gap: 8.0, style: root }) { mut v =>
+        bind_shortcuts(mut v)
+        // Header with Nano Banana faceplate logo + live status LED + Console edition toggle
+        v.row("header", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            if !s.title_logo.is_none() {
+                v.image("name", ui.Size { w: 332.0, h: 49.0 }, s.title_logo)
+            } else {
+                v.text("name", "808 / BLOOD", title)
+            }
+            v.space()
+            v.text("tagline", "EXPANDED MATRIX  •  16-CH STEP SEQUENCER", subtitle_silk)
+            v.canvas("status_led", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+                let center = ui.canvas.Pt { x: 7.0, y: 7.0 }
+                if s.playing {
+                    c.ring(center, 5.2 + s.beat_pulse * 1.5, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0xff3e4cu32, 0.35 + s.beat_pulse * 0.45) })
+                    c.ring(center, 2.6, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 5.2, ink: ui.Color.from_rgb(0xff8e96u32, 0.9 + s.beat_pulse * 0.1) })
+                } else if s.toast_timer > 0.0 {
+                    c.ring(center, 4.8, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 2.5, ink: ui.Color.from_rgb(0x88e464u32, 0.4) })
+                    c.ring(center, 2.4, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.8, ink: ui.Color.from_rgb(0xbcf89cu32, 0.95) })
+                } else {
+                    c.ring(center, 2.4, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.8, ink: ui.Color.from_rgb(0x52312au32, 0.9) })
+                }
+            }
+            v.decorative()
+            v.text("status", status_label(s), label)
+            mode_toggle_button(mut v, "panel", "CONSOLE EDITION", .Panel)
+        }
+        // Signature TR-808 burnt-orange datum rule with chassis screws
+        v.canvas("datum", ui.Size { w: 974.0, h: 10.0 }) { mut c, _ =>
+            c.line(ui.canvas.Pt { x: 18.0, y: 5.0 }, ui.canvas.Pt { x: 956.0, y: 5.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xe85a26u32, 0.92), width: 2.0 })
+            c.line(ui.canvas.Pt { x: 18.0, y: 7.0 }, ui.canvas.Pt { x: 956.0, y: 7.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x0b0c0au32, 0.7), width: 1.0 })
+            draw_screw(mut c, 6.0, 5.0)
+            draw_screw(mut c, 968.0, 5.0)
+        }
+        v.decorative()
+
+        // Transport Deck
+        v.row("transport", ui.Box { gap: 10.0, align: .Center, style: upper_bar }) { mut v =>
+            v.button_styled("play", if s.playing { "PAUSE" } else { "START" }, play_st, .Play)
+            v.button_styled("tap", "TAP", tap_st, .TapTempo)
+            console_button(mut v, "stop", "RESET", false, .Stop)
+            v.row("vfd_wrap", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: mini_vfd }) { mut v =>
+                v.canvas("mini_bpm", ui.Size { w: 54.0, h: 20.0 }) { mut c, _ =>
+                    let bpm_i = s.bpm.to_u32()
+                    let d0 = (bpm_i / 100u32) % 10u32
+                    let d1 = (bpm_i / 10u32) % 10u32
+                    let d2 = bpm_i % 10u32
+                    let lit_g = ui.Color.mix_srgb(ui.Color.from_rgb(0xa4ec74u32, 1.0), ui.Color.from_rgb(0xe0ffc6u32, 1.0), s.beat_pulse * 0.45)
+                    let glow_g = ui.Color.from_rgb(0x7be04cu32, 0.24 + s.beat_pulse * 0.18)
+                    let dim_g = ui.Color.from_rgb(0x182b1fu32, 0.85)
+                    draw_7seg_digit(mut c, 2.0, 2.0, 9.5, 16.0, d0, bpm_i < 100u32, glow_g, lit_g, dim_g)
+                    draw_7seg_digit(mut c, 20.0, 2.0, 9.5, 16.0, d1, bpm_i < 10u32, glow_g, lit_g, dim_g)
+                    draw_7seg_digit(mut c, 38.0, 2.0, 9.5, 16.0, d2, false, glow_g, lit_g, dim_g)
+                }
+                v.decorative()
+                v.text("bpm_u", "BPM", subtitle_silk)
+            }
+            grid_fader(mut v, "tempo", "Tempo", s.bpm, 40.0, 240.0, 128.0, 0xe8424eu32, false, |n| .Tempo(n))
+            v.space()
+            v.text("swing-label", "SWING", label)
+            grid_fader(mut v, "swing", "Swing", s.swing, 0.0, 75.0, 88.0, 0xd8dce0u32, false, |n| .Swing(n))
+            v.text("swing-val", "${s.swing.to_u32()}%", val_mono)
+            v.text("master-label", "MASTER", label)
+            grid_fader(mut v, "master", "Master", s.master, 0.0, 100.0, 96.0, 0xe8424eu32, false, |n| .Master(n))
+            v.text("master-val", "${s.master.to_u32()}%", val_mono)
+        }
+
+        // Pattern Bank & Memory Toolbar
+        v.row("patterns", ui.Box { gap: 5.0, align: .Center, style: upper_bar }) { mut v =>
+            v.text("bank_lbl", "BANK", label)
+            for i in 0..4u64 {
+                bank_button(mut v, "bank${i}", "${i + 1u64}", s.bank == i, pattern_has_hits(s.patterns[i]), .Bank(i))
+            }
+            console_button(mut v, "chain", "CHAIN", s.chain, .ToggleChain)
+            console_button(mut v, "copy", "CPY", s.has_clip, .CopyBank)
+            console_button(mut v, "paste", "PST", false, .PasteBank)
+            v.space()
+            v.text("length", "STEPS", label)
+            for n in [4u32, 8u32, 12u32, 16u32] { console_button(mut v, "length${n}", "${n}", s.patterns[s.bank].length == n, .Length(n)) }
+            console_button(mut v, "starter", "PRESET", false, .Starter)
+            console_button(mut v, "undo", "UNDO", s.has_undo, .Undo)
+            console_button(mut v, "clear", "CLEAR", false, .Clear)
+            console_button(mut v, "export", "EXP", false, .ExportFile)
+            console_button(mut v, "import", "IMP", false, .ImportFile)
+        }
+
+        // Roland Cloud TR-808 Expanded Matrix Deck
+        v.col("sequencer_deck", ui.Box { h: .Fill, gap: 5.0, style: matrix_deck }) { mut v =>
+            // Brushed metallic pre-scale rhythm ruler + highlighted downbeat column numbers (1, 5, 9, 13)
+            v.row("columns", ui.Box { gap: 4.0, align: .End, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+                v.text_box("instrument", "CHANNEL / BANKS", .Fixed { pt: 156.0 }, .Hug, col_hdr)
+                v.text_box("mute", "M", .Fixed { pt: 22.0 }, .Hug, step_hdr)
+                v.text_box("solo", "S", .Fixed { pt: 22.0 }, .Hug, step_hdr)
+                v.text_box("level", "LEVEL", .Fixed { pt: 71.0 }, .Hug, step_hdr)
+                v.text_box("pitch", "TUNE", .Fixed { pt: 71.0 }, .Hug, step_hdr)
+                v.col("step_hdr_wrap", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    // Authentic Roland brushed-silver multi-bar pre-scale subdivision graphic
+                    v.canvas("beat_bar", ui.Size { w: 553.0, h: 14.0 }) { mut c, _ =>
+                        let grp_w = 139.5
+                        for grp in 0..4u32 {
+                            let gx0 = grp.to_f32() * grp_w
+                            let gx1 = gx0 + 134.5
+                            let active_g = s.playing && s.playhead < 16u32 && (s.playhead / 4u32) == grp
+                            let bar_c = ui.Color.from_rgb(if active_g { 0xd0d6d4u32 } else { 0x868c8au32 }, if active_g { 0.92 } else { 0.62 })
+                            // Top quarter-note bar
+                            c.line(ui.canvas.Pt { x: gx0, y: 3.0 }, ui.canvas.Pt { x: gx1, y: 3.0 }, ui.canvas.StrokeStyle { ink: bar_c, width: 3.0 })
+                            // Lower 8th-note sub-bars
+                            let mid = (gx0 + gx1) * 0.5
+                            c.line(ui.canvas.Pt { x: gx0, y: 9.0 }, ui.canvas.Pt { x: mid - 2.5, y: 9.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x6c7270u32, 0.55), width: 2.2 })
+                            c.line(ui.canvas.Pt { x: mid + 2.5, y: 9.0 }, ui.canvas.Pt { x: gx1, y: 9.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x6c7270u32, 0.55), width: 2.2 })
+                        }
+                        if s.playing && s.playhead < 16u32 {
+                            let g = s.playhead / 4u32
+                            let off = s.playhead % 4u32
+                            let px = g.to_f32() * grp_w + (if off == 0u32 { 17.0 } else { 36.5 + (off - 1u32).to_f32() * 33.5 + 15.5 })
+                            c.ring(ui.canvas.Pt { x: px, y: 9.0 }, 3.8, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0xff4250u32, 0.5) })
+                            c.ring(ui.canvas.Pt { x: px, y: 9.0 }, 2.0, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.0, ink: ui.Color.from_rgb(0xffffffu32, 1.0) })
+                        }
+                    }
+                    v.decorative()
+                    // Step numbers 1-16 with highlighted brushed-metal downbeat tabs on 1, 5, 9, 13
+                    v.row("nums", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+                        for grp in 0..4u32 {
+                            let tab_rgb = if grp == 0u32 { 0x8d979fu32 } else if grp == 1u32 { 0x8e9388u32 } else if grp == 2u32 { 0x9b957fu32 } else { 0x9c9480u32 }
+                            let tab_st = v.style(ui.Style {
+                                bg: .Some(ui.Color.from_rgb(tab_rgb, 1.0))
+                                radius: 2.5
+                                pad: ui.Insets.xy(0.0, 1.5)
+                            })
+                            v.row_ix(grp.to_u64(), ui.Box { gap: 2.5, align: .Center }) { mut v =>
+                                for off in 0..4u32 {
+                                    let j = grp * 4u32 + off
+                                    if off == 0u32 {
+                                        v.row("head${j}", ui.Box { w: .Fixed { pt: 34.0 }, justify: .Center, align: .Center, style: tab_st }) { mut v =>
+                                            v.text("n", "${j + 1u32}", step_hdr_downbeat)
+                                        }
+                                    } else {
+                                        v.text_box("head${j}", "${j + 1u32}", .Fixed { pt: 31.0 }, .Hug, step_hdr)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            v.scroll("sequencer", ui.Box { h: .Fill, gap: 3.0, style: matrix_well }) { mut v =>
+                // TOTAL ACCENT sits on top (just like Roland Cloud TR-808), followed by the 16 drum channels!
+                draw_grid_row(mut v, s, 16u64, val_mono)
+                for i in 0..16u64 {
+                    draw_grid_row(mut v, s, i, val_mono)
+                }
+            }
+        }
+
+        // Bottom chassis rail with Phillips screws and shortcut legend
+        v.row("footer", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.canvas("screw_l", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ => draw_screw(mut c, 6.0, 6.0) }
+            v.decorative()
+            v.text("hint", "SPACE PLAY  ·  ESC RESET  ·  1–4 BANKS  ·  ⌘Z UNDO  ·  ⌘C/⌘V COPY/PASTE  ·  ⌘G CONSOLE", subtitle_silk)
+            v.space()
+            v.text("engine", "BUILT IN BLOOD", subtitle_silk)
+            v.canvas("screw_r", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ => draw_screw(mut c, 6.0, 6.0) }
+            v.decorative()
+        }
     }
 }
 
 fn run_native(move s: State) -> u8 needs { NativeAudio, ui.WindowHost } {
-    let sh = ui.Window.open(1010.0, 805.0, "808 / BLOOD", .Dark, ui.SurfaceMode.Standard {})
+    let sh = ui.Window.open(1010.0, 832.0, "808 / BLOOD", .Dark, ui.SurfaceMode.Standard {})
     if !sh.is_open() { return 2u8 }
     defer sh.close()
-    let w = ui.Scene.open<Msg>(1024u64, 1010.0, 805.0)
+    let title_buf = Vec.new<u8>()
+    for _ in 0..272000u64 { title_buf.push(0u8) }
+    if NativeAudio.title_rgba(mut title_buf, 680u32, 100u32) == 1u32 {
+        s.title_logo = sh.upload_image(title_buf, 680u64, 100u64)
+    }
+    let w = ui.Scene.open<Msg>(1024u64, 1010.0, 832.0)
     let ev: [ui.engine.HostEvent; 32] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 32]
     let text = ui.OutlineText { advance: 8.0 }
     let open = true
+    let anim = false
     while open {
         let kind = w.step_host_with(s, mut sh, draw)
         if !(kind is ui.engine.FrameKind.Idle) {
             let _ = sh.present(mut w, kind, w.wants_frame())
         }
-        open = sh.poll_inputs_with(if s.playing { 5u64 } else { 16u64 }, mut ev, mut w, mut s, text, draw, on)
+        let wait_ms = if s.playing || anim || w.wants_frame() { 5u64 } else { 16u64 }
+        open = sh.poll_inputs_with(wait_ms, mut ev, mut w, mut s, text, draw, on)
         if service_audio(mut s) { w.invalidate() }
         if service_files(mut s) { w.invalidate() }
+        anim = service_animation(mut s)
+        if anim { w.invalidate() }
     }
     NativeAudio.stop()
     0u8
@@ -347,11 +1244,42 @@ test "pattern edits and sequencing use shared core" {
 }
 
 test "native UI starter button dispatches to the pattern model" {
-    let s = State {}
+    let s = State { hardware: false }
     let w = ui.Scene.open<Msg>(1024u64, 1010.0, 805.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
     let button = ui.key("root").child("patterns").child("starter")
     w.input_with(mut s, .Activate { id: button }, draw, on)
     assert drum.hit(s.patterns[0].rows[0], 0u32) == 1u32
+}
+
+test "undo, copy/paste, clear voice, accent level, and tap tempo" {
+    let s = State {}
+    let _ = on(mut s, .Starter, ui.Cmds.new<Msg>())
+    assert drum.hit(s.patterns[0].rows[0], 0u32) == 1u32
+    // Clear only voice 0 (kick), leaving snare intact
+    let _ = on(mut s, .SelectVoice(0u64), ui.Cmds.new<Msg>())
+    let _ = on(mut s, .ClearVoice, ui.Cmds.new<Msg>())
+    assert s.patterns[0].rows[0] == 0u32
+    assert s.patterns[0].rows[1] != 0u32
+    // Undo restores kick
+    let _ = on(mut s, .Undo, ui.Cmds.new<Msg>())
+    assert drum.hit(s.patterns[0].rows[0], 0u32) == 1u32
+    // Copy bank 0 -> paste into bank 2
+    let _ = on(mut s, .CopyBank, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Bank(2u64), ui.Cmds.new<Msg>())
+    assert s.patterns[2].rows[0] == 0u32
+    let _ = on(mut s, .PasteBank, ui.Cmds.new<Msg>())
+    assert drum.hit(s.patterns[2].rows[0], 0u32) == 1u32
+    // Chain skips empty bank 1 and lands on bank 2 from bank 0
+    let _ = on(mut s, .Bank(0u64), ui.Cmds.new<Msg>())
+    assert next_chain_bank(s) == 2u64
+    // Accent level affects hit gain
+    let base_gain = hit_gain(s, 0u64, 1u32)
+    let _ = on(mut s, .AccentLevel(100.0), ui.Cmds.new<Msg>())
+    assert hit_gain(s, 0u64, 1u32) > base_gain
+    // Tap tempo at 500ms intervals = 120 BPM; 400ms intervals = 150 BPM
+    handle_tap_tempo(mut s, 1000000000u64)
+    handle_tap_tempo(mut s, 1400000000u64)
+    assert s.bpm == 150.0
 }

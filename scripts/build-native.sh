@@ -11,5 +11,6 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/samples"
 cp src/core.blood native/src/shared_core.blood
 (cd native && blood pkg lock && blood build studio.main -o "$app/Contents/MacOS/808-blood")
 cp web/samples/*.wav web/samples/LICENSE web/samples/SOURCES.md "$app/Contents/Resources/samples/"
+cp native/assets/title.png "$app/Contents/Resources/title.png"
 cp native/Info.plist "$app/Contents/Info.plist"
 codesign --force --sign - "$app"

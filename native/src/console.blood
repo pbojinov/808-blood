@@ -4,54 +4,250 @@ const VOICE_CODES: [str; 17] = [
     "BD", "SD", "CP", "CH", "OH", "LT", "MT", "HT", "LC", "MC", "HC", "RS", "CL", "MA", "CB", "CY", "ACC",
 ]
 
+const VOICE_KEYS: [str; 17] = [
+    "Q", "W", "E", "R", "T", "Y",
+    "A", "S", "D", "F", "G", "H",
+    "Z", "X", "C", "V", "B",
+]
+
 const VOICE_LABELS: [str; 17] = [
     "Bass Drum", "Snare Drum", "Hand Clap", "Closed Hi-Hat", "Open Hi-Hat",
     "Low Tom", "Mid Tom", "High Tom", "Low Conga", "Mid Conga", "High Conga",
     "Rim Shot", "Claves", "Maracas", "Cowbell", "Cymbal", "Accent",
 ]
 
+const VOICE_UPPER: [str; 17] = [
+    "BASS DRUM", "SNARE DRUM", "HAND CLAP", "CLOSED HI-HAT", "OPEN HI-HAT",
+    "LOW TOM", "MID TOM", "HIGH TOM", "LOW CONGA", "MID CONGA", "HIGH CONGA",
+    "RIM SHOT", "CLAVES", "MARACAS", "COWBELL", "CYMBAL", "ACCENT",
+]
+
+const SEG_MASKS: [u32; 10] = [
+    0x3Fu32, // 0
+    0x06u32, // 1
+    0x5Bu32, // 2
+    0x4Fu32, // 3
+    0x66u32, // 4
+    0x6Du32, // 5
+    0x7Du32, // 6
+    0x07u32, // 7
+    0x7Fu32, // 8
+    0x6Fu32, // 9
+]
+
+fn draw_seg(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, on: bool, scale: f32, glow: ui.Color, lit: ui.Color, dim: ui.Color) {
+    let a = ui.canvas.Pt { x: x0, y: y0 }
+    let b = ui.canvas.Pt { x: x1, y: y1 }
+    if on {
+        c.line(a, b, ui.canvas.StrokeStyle { ink: glow, width: 5.5 * scale })
+        c.line(a, b, ui.canvas.StrokeStyle { ink: lit, width: 2.5 * scale })
+    } else {
+        c.line(a, b, ui.canvas.StrokeStyle { ink: dim, width: 2.0 * scale })
+    }
+}
+
+fn draw_7seg_digit(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, digit: u32, blank: bool, glow: ui.Color, lit: ui.Color, dim: ui.Color) {
+    let mask = if blank || digit > 9u32 { 0u32 } else { SEG_MASKS[digit.to_u64()] }
+    let scale = h / 28.0
+    let half = h * 0.5
+    let g = 2.0 * scale
+    let sk = 1.6 * scale
+    let sk_m = sk * 0.5
+    draw_seg(mut c, x + g + sk, y, x + w - g + sk, y, (mask & 1u32) != 0u32, scale, glow, lit, dim)
+    draw_seg(mut c, x + w + sk, y + g, x + w + sk_m, y + half - g, (mask & 2u32) != 0u32, scale, glow, lit, dim)
+    draw_seg(mut c, x + w + sk_m, y + half + g, x + w, y + h - g, (mask & 4u32) != 0u32, scale, glow, lit, dim)
+    draw_seg(mut c, x + g, y + h, x + w - g, y + h, (mask & 8u32) != 0u32, scale, glow, lit, dim)
+    draw_seg(mut c, x + sk_m, y + half + g, x, y + h - g, (mask & 16u32) != 0u32, scale, glow, lit, dim)
+    draw_seg(mut c, x + sk, y + g, x + sk_m, y + half - g, (mask & 32u32) != 0u32, scale, glow, lit, dim)
+    draw_seg(mut c, x + g + sk_m, y + half, x + w - g + sk_m, y + half, (mask & 64u32) != 0u32, scale, glow, lit, dim)
+}
+
+fn draw_screw(mut c: ui.canvas.Ctx, x: f32, y: f32) {
+    let p = ui.canvas.Pt { x: x, y: y }
+    c.ring(p, 4.2, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color.from_rgb(0x0b0c0au32, 0.95) })
+    c.ring(p, 2.0, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.0, ink: ui.Color.from_rgb(0x2c2e2bu32, 1.0) })
+    c.line(ui.canvas.Pt { x: x - 2.4, y: y - 1.6 }, ui.canvas.Pt { x: x + 2.4, y: y + 1.6 }, ui.canvas.StrokeStyle { width: 1.1, ink: ui.Color.from_rgb(0x10110fu32, 0.95) })
+    c.line(ui.canvas.Pt { x: x - 1.4, y: y + 2.2 }, ui.canvas.Pt { x: x + 1.4, y: y - 2.2 }, ui.canvas.StrokeStyle { width: 0.9, ink: ui.Color.from_rgb(0x10110fu32, 0.8) })
+}
+
 fn console_label(mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xcabda0u32, 1.0)), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+    v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xc8c0a8u32, 1.0))
+        font: ui.Font { size_pt: 10.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.2 }
+    })
 }
 
 fn console_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, msg: Msg) {
+    let base = ui.Color.from_rgb(if active { 0xea7a28u32 } else { 0x353733u32 }, 1.0)
+    let border_c = ui.Color.from_rgb(if active { 0xffbe74u32 } else { 0x62635cu32 }, 1.0)
     let st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(if active { 0xd5ae6au32 } else { 0x41423bu32 }, 1.0))
-        color: .Some(ui.Color.from_rgb(if active { 0x24251du32 } else { 0xe8dfcdu32 }, 1.0))
-        border: .Some(ui.Color.from_rgb(if active { 0xe9cd91u32 } else { 0x747168u32 }, 1.0))
+        bg: .Some(base)
+        hover_bg: .Some(color_lift(base, 0.12))
+        pressed_bg: .Some(color_shade(base, 0.18))
+        gradient: .Some(ui.Gradient {
+            from: color_lift(base, if active { 0.14 } else { 0.12 })
+            to: color_shade(base, if active { 0.16 } else { 0.2 })
+            vertical: true
+            rim_alpha: if active { 0.42 } else { 0.24 }
+        })
+        color: .Some(ui.Color.from_rgb(if active { 0x16120cu32 } else { 0xebe5d6u32 }, 1.0))
+        border: .Some(border_c)
+        hover_border: .Some(color_lift(border_c, 0.28))
+        pressed_border: .Some(color_shade(border_c, 0.2))
         border_w: 1.0
         radius: 4.0
-        pad: ui.Insets.xy(9.0, 7.0)
-        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.55
+        pad: ui.Insets.xy(8.0, 5.5)
+        font: ui.Font { size_pt: 10.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 0.7 }
+        transition: ui_spring()
     })
     v.button_styled(key, label, st, msg)
 }
 
-/// Rotary appearance with an accessible control. Drag horizontally, or use arrow keys.
-fn console_knob(mut v: ui.View<Msg>, key: str, label: str, value: f32, lo: f32, hi: f32, suffix: str, change: |f32| -> Msg) {
-    let spec = ui.kit.SliderSpec { min: lo, max: hi, step: 1.0, width: 70.0 }
+fn mode_toggle_button(mut v: ui.View<Msg>, key: str, label: str, msg: Msg) {
+    let base = ui.Color.from_rgb(0x353733u32, 1.0)
+    let border_c = ui.Color.from_rgb(0x62635cu32, 1.0)
+    let st = v.style(ui.Style {
+        bg: .Some(base)
+        hover_bg: .Some(color_lift(base, 0.12))
+        pressed_bg: .Some(color_shade(base, 0.18))
+        gradient: .Some(ui.Gradient {
+            from: color_lift(base, 0.12)
+            to: color_shade(base, 0.2)
+            vertical: true
+            rim_alpha: 0.24
+        })
+        border: .Some(border_c)
+        hover_border: .Some(color_lift(border_c, 0.28))
+        pressed_border: .Some(color_shade(border_c, 0.2))
+        border_w: 1.0
+        radius: 4.0
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.55
+        transition: ui_spring()
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xebe5d6u32, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font { size_pt: 10.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 0.7 }
+    })
+    v.stack(key, ui.Box.fixed(128.0, 26.0)) { mut v =>
+        v.button_box("btn", "", .Fill, .Fill, st, msg)
+        v.describe_label(label)
+        v.col("lbl", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.text("t", label, txt_st)
+        }
+    }
+}
+
+fn bank_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, populated: bool, msg: Msg) {
+    // Inspired by the emerald-backlit pattern bank keys on the digital TR-808
+    let base = ui.Color.from_rgb(if active { 0x52c86eu32 } else if populated { 0x2c4232u32 } else { 0x232d26u32 }, 1.0)
+    let border_c = ui.Color.from_rgb(if active { 0xa8f6b4u32 } else if populated { 0x568462u32 } else { 0x3e4d42u32 }, 1.0)
+    let st = v.style(ui.Style {
+        bg: .Some(base)
+        hover_bg: .Some(color_lift(base, 0.14))
+        pressed_bg: .Some(color_shade(base, 0.16))
+        gradient: .Some(ui.Gradient {
+            from: color_lift(base, if active { 0.18 } else { 0.08 })
+            to: color_shade(base, if active { 0.14 } else { 0.2 })
+            vertical: true
+            rim_alpha: if active { 0.45 } else { 0.18 }
+        })
+        color: .Some(ui.Color.from_rgb(if active { 0x0b1a0fu32 } else if populated { 0xbef0c8u32 } else { 0x7e9e86u32 }, 1.0))
+        border: .Some(border_c)
+        hover_border: .Some(color_lift(border_c, 0.28))
+        border_w: if active { 1.3 } else { 1.0 }
+        radius: 4.0
+        shadow_blur: if active { 6.0 } else { 3.0 }
+        shadow_dy: 2.0
+        shadow_alpha: 0.55
+        pad: ui.Insets.xy(9.0, 5.0)
+        font: ui.Font { size_pt: 10.5, face: ui.FACE_TABULAR_MONO, explicit_face: true, letter_spacing: 0.6 }
+        transition: ui_spring()
+    })
+    v.button_styled(key, label, st, msg)
+}
+
+fn channel_action_button(mut v: ui.View<Msg>, key: str, label: str, active: bool, active_rgb: u32, msg: Msg) {
+    let base = ui.Color.from_rgb(if active { active_rgb } else { 0x30322eu32 }, 1.0)
+    let border_c = ui.Color.from_rgb(if active { 0xffe4b8u32 } else { 0x5c5e57u32 }, 1.0)
+    let st = v.style(ui.Style {
+        bg: .Some(base)
+        hover_bg: .Some(color_lift(base, 0.14))
+        pressed_bg: .Some(color_shade(base, 0.18))
+        gradient: .Some(ui.Gradient {
+            from: color_lift(base, 0.13)
+            to: color_shade(base, 0.2)
+            vertical: true
+            rim_alpha: if active { 0.4 } else { 0.22 }
+        })
+        color: .Some(ui.Color.from_rgb(if active { 0x18130cu32 } else { 0xebe4d4u32 }, 1.0))
+        border: .Some(border_c)
+        hover_border: .Some(color_lift(border_c, 0.25))
+        border_w: 1.0
+        radius: 4.0
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.55
+        text_align: .Some(.Center)
+        pad: ui.Insets.xy(8.0, 9.0)
+        font: ui.Font { size_pt: 10.5, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.0 }
+        transition: ui_spring()
+    })
+    v.button_box(key, label, .Fixed { pt: 88.0 }, .Fixed { pt: 30.0 }, st, msg)
+}
+
+/// Authentic TR-808 fluted hardware rotary knob with smooth relative drag (up/right = increase).
+fn console_knob(mut v: ui.View<Msg>, key: str, label: str, knob: KnobId, value: f32, lo: f32, hi: f32, suffix: str, dial_pt: f32, col_w: f32, cap_rgb: u32, hero: bool, change: |f32| -> Msg) {
+    let spec = ui.kit.SliderSpec { min: lo, max: hi, step: 1.0, width: dial_pt }
     let ratio = ui.kit.slider_ratio(value, spec)
+    let start_angle = -225.0 * 0.0174532925
     let angle = (ratio * 270.0 - 225.0) * 0.0174532925
     let (sa, ca) = std.f32.sin_cos(angle)
-    v.col(key, ui.Box { w: .Fixed { pt: 82.0 }, gap: 4.0, align: .Center }) { mut v =>
+    let half = dial_pt * 0.5
+    v.col(key, ui.Box { w: .Fixed { pt: col_w }, gap: 4.0, align: .Center }) { mut v =>
         let caption = console_label(mut v)
+        let val_style = v.style(ui.Style {
+            color: .Some(ui.Color.from_rgb(if hero { 0xf4cf8eu32 } else { 0xded7c4u32 }, 1.0))
+            font: ui.Font { size_pt: if hero { 11.5 } else { 10.5 }, face: ui.FACE_TABULAR_MONO, explicit_face: true, letter_spacing: 0.6 }
+        })
         v.text("label", label, caption)
-        v.stack("dial", ui.Box.fixed(70.0, 70.0)) { mut v =>
+        v.stack("dial", ui.Box.fixed(dial_pt, dial_pt)) { mut v =>
+            let dial_base = ui.Color.from_rgb(0x1b1c19u32, 1.0)
             let base = v.style(ui.Style {
                 corners: .Circle
-                bg: .Some(ui.Color.from_rgb(0x353831u32, 1.0))
-                border: .Some(ui.Color.from_rgb(0x948970u32, 1.0))
-                border_w: 2.0
-                shadow_blur: 3.0
-                shadow_dy: 2.0
-                shadow_alpha: 0.4
+                bg: .Some(dial_base)
+                hover_bg: .Some(ui.Color.from_rgb(0x252723u32, 1.0))
+                pressed_bg: .Some(ui.Color.from_rgb(0x131412u32, 1.0))
+                gradient: .Some(ui.Gradient {
+                    from: ui.Color.from_rgb(if hero { 0x3b3d38u32 } else { 0x32342fu32 }, 1.0)
+                    to: ui.Color.from_rgb(0x111210u32, 1.0)
+                    vertical: true
+                    rim_alpha: if hero { 0.36 } else { 0.28 }
+                })
+                border: .Some(ui.Color.from_rgb(if hero { 0xb5b7aeu32 } else { 0x62645cu32 }, 1.0))
+                hover_border: .Some(ui.Color.from_rgb(0xf48b3au32, 1.0))
+                pressed_border: .Some(ui.Color.from_rgb(0xffc97au32, 1.0))
+                border_w: if hero { 2.4 } else { 1.6 }
+                shadow_blur: if hero { 10.0 } else { 6.0 }
+                shadow_dy: if hero { 5.0 } else { 3.0 }
+                shadow_alpha: 0.72
+                transition: ui_spring()
             })
             v.button_box("action", "", .Fill, .Fill, base, change(ui.kit.slider_step_by(value, 1, spec)))
             v.describe_label(label)
             v.describe_u64(0u8, (ratio * 100.0).to_u64())
             v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
-                if ev.kind is .Cancel { return .None }
-                .Some(change(ui.kit.slider_from_ratio(ev.ratio_x(), spec)))
+                match ev.kind {
+                    .Start => .Some(.KnobDragStart(knob))
+                    .Move | .End => .Some(.KnobDragMove { knob: knob, delta_norm: (ev.dx - ev.dy) / 140.0 })
+                    .Cancel => .None
+                }
             })
             v.on_key(.Left, ui.Mods {}, change(ui.kit.slider_step_by(value, -1, spec)))
             v.on_key(.Down, ui.Mods {}, change(ui.kit.slider_step_by(value, -1, spec)))
@@ -59,98 +255,553 @@ fn console_knob(mut v: ui.View<Msg>, key: str, label: str, value: f32, lo: f32, 
             v.on_key(.Up, ui.Mods {}, change(ui.kit.slider_step_by(value, 1, spec)))
             v.on_key(.Home, ui.Mods {}, change(lo))
             v.on_key(.End, ui.Mods {}, change(hi))
-            v.canvas("pointer", ui.Size { w: 70.0, h: 70.0 }) { mut c, _ =>
-                for i in 0..13u32 {
-                    let a = (-225.0 + i.to_f32() * 22.5) * 0.0174532925
-                    let (sn, cs) = std.f32.sin_cos(a)
-                    c.line(ui.canvas.Pt { x: 35.0 + cs * 29.0, y: 35.0 + sn * 29.0 },
-                           ui.canvas.Pt { x: 35.0 + cs * 33.0, y: 35.0 + sn * 33.0 },
-                           ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xc2b58eu32, 1.0), width: 1.5 })
+            v.canvas("pointer", ui.Size { w: dial_pt, h: dial_pt }) { mut c, _ =>
+                let center = ui.canvas.Pt { x: half, y: half }
+                if hero {
+                    // Authentic TR-808 brushed silver graduated outer scale ring
+                    c.ring(center, half - 4.0, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 5.0, ink: ui.Color.from_rgb(0x9ca098u32, 0.92) })
+                    c.ring(center, half - 6.8, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 1.5, ink: ui.Color.from_rgb(0x111210u32, 0.95) })
+                    if ratio > 0.01 {
+                        c.arc(center, half - 8.8, start_angle, angle, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf27d2au32, 0.28), width: 4.5 })
+                        c.arc(center, half - 8.8, start_angle, angle, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf69a44u32, 0.95), width: 1.8 })
+                    }
+                    for i in 0..11u32 {
+                        let frac = i.to_f32() / 10.0
+                        let a = (-225.0 + i.to_f32() * 27.0) * 0.0174532925
+                        let (sn, cs) = std.f32.sin_cos(a)
+                        let lit = frac <= ratio + 0.01
+                        c.line(ui.canvas.Pt { x: half + cs * (half - 6.2), y: half + sn * (half - 6.2) },
+                               ui.canvas.Pt { x: half + cs * (half - 1.5), y: half + sn * (half - 1.5) },
+                               ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(if lit { 0x151613u32 } else { 0x3b3d37u32 }, 1.0), width: 1.6 })
+                    }
+                    let barrel_r = half - 13.0
+                    for k in 0..16u32 {
+                        let ka = k.to_f32() * 0.39269908
+                        let (sn, cs) = std.f32.sin_cos(ka)
+                        c.line(ui.canvas.Pt { x: half + cs * (barrel_r - 3.5), y: half + sn * (barrel_r - 3.5) },
+                               ui.canvas.Pt { x: half + cs * barrel_r, y: half + sn * barrel_r },
+                               ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x4b4e47u32, 0.45), width: 1.5 })
+                    }
+                    c.ring(center, barrel_r - 4.0, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.from_rgb(0x52554du32, 0.7) })
+                    c.arc(center, barrel_r - 6.0, -2.5, -0.6, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xffffffu32, 0.16), width: 1.4 })
+                    c.line(ui.canvas.Pt { x: half + ca * 8.0, y: half + sa * 8.0 },
+                           ui.canvas.Pt { x: half + ca * (barrel_r - 1.0), y: half + sa * (barrel_r - 1.0) },
+                           ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf27024u32, 1.0), width: 4.0 })
+                    c.line(ui.canvas.Pt { x: half + ca * 18.0, y: half + sa * 18.0 },
+                           ui.canvas.Pt { x: half + ca * (barrel_r - 1.0), y: half + sa * (barrel_r - 1.0) },
+                           ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xffe8c2u32, 0.95), width: 2.0 })
+                } else {
+                    let tick_r0 = half - 5.2
+                    let tick_r1 = half - 1.8
+                    if ratio > 0.01 {
+                        c.arc(center, half - 7.5, start_angle, angle, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(cap_rgb, 0.28), width: 4.5 })
+                        c.arc(center, half - 7.5, start_angle, angle, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(cap_rgb, 0.95), width: 1.8 })
+                    }
+                    for i in 0..11u32 {
+                        let frac = i.to_f32() / 10.0
+                        let a = (-225.0 + i.to_f32() * 27.0) * 0.0174532925
+                        let (sn, cs) = std.f32.sin_cos(a)
+                        let lit = frac <= ratio + 0.01
+                        c.line(ui.canvas.Pt { x: half + cs * tick_r0, y: half + sn * tick_r0 },
+                               ui.canvas.Pt { x: half + cs * tick_r1, y: half + sn * tick_r1 },
+                               ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(if lit { 0xebe4ceu32 } else { 0x5c5c52u32 }, 1.0), width: 1.4 })
+                    }
+                    let body_r = half - 11.0
+                    c.ring(center, body_r, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 2.5, ink: ui.Color.from_rgb(0x0d0e0cu32, 1.0) })
+                    for k in 0..12u32 {
+                        let ka = k.to_f32() * 0.52359878
+                        let (sn, cs) = std.f32.sin_cos(ka)
+                        c.line(ui.canvas.Pt { x: half + cs * (body_r - 3.5), y: half + sn * (body_r - 3.5) },
+                               ui.canvas.Pt { x: half + cs * (body_r - 0.5), y: half + sn * (body_r - 0.5) },
+                               ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x52544cu32, 0.45), width: 1.4 })
+                    }
+                    let cap_r = body_r * 0.54
+                    c.ring(center, cap_r * 0.5, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: cap_r, ink: ui.Color.from_rgb(cap_rgb, 0.96) })
+                    c.ring(center, cap_r, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color.from_rgb(0x141512u32, 0.85) })
+                    c.line(ui.canvas.Pt { x: half + ca * 2.5, y: half + sa * 2.5 },
+                           ui.canvas.Pt { x: half + ca * (body_r - 1.0), y: half + sa * (body_r - 1.0) },
+                           ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x14120eu32, 0.95), width: 3.0 })
+                    c.line(ui.canvas.Pt { x: half + ca * (cap_r + 1.0), y: half + sa * (cap_r + 1.0) },
+                           ui.canvas.Pt { x: half + ca * (body_r + 1.5), y: half + sa * (body_r + 1.5) },
+                           ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xfff1d6u32, 0.95), width: 2.2 })
                 }
-                c.ring(ui.canvas.Pt { x: 35.0, y: 35.0 }, 22.0, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0x161815u32, 1.0) })
-                c.line(ui.canvas.Pt { x: 35.0 + ca * 12.0, y: 35.0 + sa * 12.0 },
-                       ui.canvas.Pt { x: 35.0 + ca * 25.0, y: 35.0 + sa * 25.0 },
-                       ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf0a254u32, 1.0), width: 4.0 })
             }
             v.decorative()
         }
-        v.text("value", "${value.to_i32()}${suffix}", caption)
+        v.text("value", "${value.to_i32()}${suffix}", val_style)
     }
 }
 
 fn console_voice(mut v: ui.View<Msg>, s: State, i: u64) {
     let selected = s.selected_voice == i
+    let vp = s.voice_pulse[i]
+    let has_hits = s.patterns[s.bank].rows[i] != 0u32
+    let is_muted = i < 16u64 && s.muted[i]
+    let is_solo = i < 16u64 && s.solo[i]
+    let raw_base = ui.Color.from_rgb(if selected { 0x3b382eu32 } else { 0x262824u32 }, 1.0)
+    let base = ui.Color.mix_srgb(raw_base, ui.Color.from_rgb(0xea6a2au32, 1.0), vp * 0.35)
+    let raw_border = ui.Color.from_rgb(if selected { 0xf4a44eu32 } else if is_solo { 0x52c86eu32 } else if is_muted { 0x993828u32 } else { 0x4b4d46u32 }, 1.0)
+    let border_c = ui.Color.mix_srgb(raw_border, ui.Color.from_rgb(0xffdfa6u32, 1.0), vp)
     let st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(if selected { 0xbdb49bu32 } else { 0x41423bu32 }, 1.0))
-        color: .Some(ui.Color.from_rgb(if selected { 0x302c1du32 } else { 0xe8dfcdu32 }, 1.0))
-        border: .Some(ui.Color.from_rgb(if selected { 0xf4d7a0u32 } else { 0x77766au32 }, 1.0))
-        border_w: 1.0
+        bg: .Some(base)
+        hover_bg: .Some(color_lift(base, 0.1))
+        pressed_bg: .Some(color_shade(base, 0.16))
+        gradient: .Some(ui.Gradient {
+            from: color_lift(base, 0.1)
+            to: color_shade(base, 0.18)
+            vertical: true
+            rim_alpha: if selected { 0.36 } else { 0.18 }
+        })
+        border: .Some(border_c)
+        hover_border: .Some(ui.Color.from_rgb(0xe8cba0u32, 1.0))
+        pressed_border: .Some(color_shade(border_c, 0.2))
+        border_w: if selected || vp > 0.3 || is_solo { 1.5 } else { 1.0 }
         radius: 4.0
-        text_align: .Some(.Center)
-        pad: ui.Insets.xy(3.0, 4.0)
-        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
-    })
-    let name_style = v.style(ui.Style {
-        color: .Some(ui.Color.from_rgb(if selected { 0x302c1du32 } else { 0xe8dfcdu32 }, 1.0))
-        text_align: .Some(.Center)
-        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        shadow_blur: 4.0 + vp * 3.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.52
+        scale: 1.0 + vp * 0.025
+        opacity: if is_muted && !selected { 0.65 } else { 1.0 }
+        animate: true
+        transition: ui_spring()
     })
     let code_style = v.style(ui.Style {
-        color: .Some(ui.Color.from_rgb(if selected { 0x514632u32 } else { 0xb7b1a0u32 }, 1.0))
-        text_align: .Some(.Center)
-        font: ui.Font.sized(9.0, ui.FACE_SEMIBOLD)
+        color: .Some(ui.Color.from_rgb(if selected { 0xffc472u32 } else { 0xcac3aeu32 }, 1.0))
+        font: ui.Font { size_pt: 10.5, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 0.8 }
     })
-    v.stack("voice${i}", ui.Box.fixed(92.0, 48.0)) { mut v =>
+    let key_hint_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(if selected { 0xd0a86au32 } else { 0x6f7066u32 }, 1.0))
+        font: ui.Font { size_pt: 8.5, face: ui.FACE_MONO, explicit_face: true }
+    })
+    let mute_tag = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xff6b52u32, 1.0))
+        font: ui.Font { size_pt: 9.0, face: ui.FACE_BOLD, explicit_face: true }
+    })
+    let solo_tag = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x62e280u32, 1.0))
+        font: ui.Font { size_pt: 9.0, face: ui.FACE_BOLD, explicit_face: true }
+    })
+    // Authentic TR-808 cream silkscreen nameplate strip (brighter when voice has hits!)
+    let base_strip_rgb = if selected { 0xf8e7beu32 } else if has_hits { 0xe6dcbbu32 } else { 0xbcb59bu32 }
+    let strip_bg = ui.Color.mix_srgb(
+        ui.Color.from_rgb(base_strip_rgb, 1.0),
+        ui.Color.from_rgb(0xffc97au32, 1.0),
+        vp * 0.55
+    )
+    let strip_box = v.style(ui.Style {
+        bg: .Some(strip_bg)
+        gradient: .Some(ui.Gradient {
+            from: color_lift(strip_bg, 0.1)
+            to: color_shade(strip_bg, 0.1)
+            vertical: true
+            rim_alpha: 0.25
+        })
+        radius: 2.5
+        pad: ui.Insets.xy(3.0, 2.5)
+    })
+    let strip_text = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x19150eu32, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font.sized(9.5, ui.FACE_BOLD)
+    })
+    v.stack("voice${i}", ui.Box.fixed(100.0, 52.0)) { mut v =>
         v.button_box("action", "", .Fill, .Fill, st, .SelectVoice(i))
-        v.describe_label(if i == 16u64 { "Select Accent" } else { "Select ${VOICES[i]}" })
-        v.col("legend", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+        if i < 16u64 { v.on_right_click(.Hit(i)) }
+        v.describe_label(if i == 16u64 { "Select Accent (${VOICE_KEYS[i]})" } else { "Select ${VOICES[i]} (${VOICE_KEYS[i]})" })
+        v.col("legend", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.xy(5.0, 5.0), justify: .End }) { mut v =>
             v.decorative()
-            v.text_box("name", VOICE_LABELS[i], .Fill, .Hug, name_style)
-            v.text_box("code", VOICE_CODES[i], .Fill, .Hug, code_style)
+            v.row("top", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                v.text("code", VOICE_CODES[i], code_style)
+                v.text("hk", VOICE_KEYS[i], key_hint_style)
+                if is_muted { v.text("m_tag", "M", mute_tag) }
+                if is_solo { v.text("s_tag", "S", solo_tag) }
+                v.space()
+            }
+            v.row("strip", ui.Box { w: .Fill, justify: .Center, align: .Center, style: strip_box }) { mut v =>
+                v.text("name", VOICE_LABELS[i], strip_text)
+            }
         }
+        v.canvas("led", ui.Size { w: 100.0, h: 52.0 }) { mut c, _ =>
+            let pt = ui.canvas.Pt { x: 89.0, y: 11.0 }
+            c.ring(pt, 3.8, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.from_rgb(0x0f100du32, 0.95) })
+            if vp > 0.05 {
+                c.ring(pt, 5.8 + vp * 2.5, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 3.5, ink: ui.Color.from_rgb(0xff4a22u32, vp * 0.5) })
+                c.ring(pt, 2.2, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.4, ink: ui.Color.from_rgb(0xffeeb4u32, 0.8 + vp * 0.2) })
+            } else if selected {
+                c.ring(pt, 4.6, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.from_rgb(0xf4662au32, 0.38) })
+                c.ring(pt, 2.0, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.0, ink: ui.Color.from_rgb(0xff8a3au32, 0.98) })
+            } else if has_hits {
+                // Subtle warm amber dot showing this voice is active in the current pattern!
+                c.ring(pt, 1.9, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 3.8, ink: ui.Color.from_rgb(0x9a562au32, 0.95) })
+            } else {
+                c.ring(pt, 1.8, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 3.6, ink: ui.Color.from_rgb(0x301b16u32, 0.9) })
+            }
+        }
+        v.decorative()
     }
 }
 
 fn draw_console(s: State, mut v: ui.View<Msg>) {
-    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x292c27u32, 1.0)), pad: ui.Insets.all(22.0) })
-    let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x20231fu32, 1.0)), border: .Some(ui.Color.from_rgb(0x5d5d51u32, 1.0)), border_w: 1.5, radius: 8.0, pad: ui.Insets.all(14.0) })
+    let root = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1f211du32, 1.0))
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(0x282b26u32, 1.0)
+            to: ui.Color.from_rgb(0x171916u32, 1.0)
+            vertical: true
+            rim_alpha: 0.14
+        })
+        border: .Some(ui.Color.from_rgb(0x10110fu32, 1.0))
+        border_w: 2.0
+        pad: ui.Insets { left: 18.0, top: 34.0, right: 18.0, bottom: 12.0 }
+    })
+    let upper_panel = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x1a1c19u32, 1.0))
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(0x212420u32, 1.0)
+            to: ui.Color.from_rgb(0x161815u32, 1.0)
+            vertical: true
+            rim_alpha: 0.14
+        })
+        border: .Some(ui.Color.from_rgb(0x474942u32, 1.0))
+        border_w: 1.3
+        radius: 7.0
+        shadow_blur: 8.0
+        shadow_dy: 3.0
+        shadow_alpha: 0.45
+        pad: ui.Insets.all(14.0)
+    })
+    let lower_deck = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x272a26u32, 1.0))
+        gradient: .Some(ui.Gradient {
+            from: ui.Color.from_rgb(0x323631u32, 1.0)
+            to: ui.Color.from_rgb(0x1f221eu32, 1.0)
+            vertical: true
+            rim_alpha: 0.22
+        })
+        border: .Some(ui.Color.from_rgb(0x5c6058u32, 1.0))
+        border_w: 1.4
+        radius: 7.0
+        shadow_blur: 8.0
+        shadow_dy: 3.0
+        shadow_alpha: 0.5
+        pad: ui.Insets.xy(14.0, 11.0)
+    })
+    let key_well = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x111210u32, 1.0))
+        border: .Some(ui.Color.from_rgb(0x484b44u32, 1.0))
+        border_w: 1.2
+        radius: 6.0
+        pad: ui.Insets.xy(8.0, 8.0)
+    })
     let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xe99b50u32, 1.0)), font: ui.Font.sized(31.0, ui.FACE_SEMIBOLD) })
     let label = console_label(mut v)
-    let readout = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0x0c1510u32, 1.0))
-        color: .Some(ui.Color.from_rgb(0xa8ce7fu32, 1.0))
-        font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD)
-        border: .Some(ui.Color.from_rgb(0x676b5cu32, 1.0))
-        border_w: 2.0
-        radius: 5.0
-        pad: ui.Insets.all(8.0)
+    let subtitle_silk = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x9a9685u32, 1.0))
+        font: ui.Font { size_pt: 9.5, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.8 }
     })
-    v.col("console", ui.Box { h: .Fill, gap: 15.0, style: root }) { mut v =>
-        v.row("header", ui.Box.row(15.0)) { mut v =>
-            v.text("name", "808  BLOOD CONSOLE", title)
+    let lcd_border = ui.Color.mix_srgb(ui.Color.from_rgb(0x4c5146u32, 1.0), ui.Color.from_rgb(0x9ee068u32, 1.0), s.beat_pulse * 0.45)
+    let vfd_box = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x09120du32, 1.0))
+        gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x112017u32, 1.0), to: ui.Color.from_rgb(0x060d09u32, 1.0), vertical: true, rim_alpha: 0.16 })
+        border: .Some(lcd_border)
+        border_w: 1.8
+        radius: 5.0
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.55
+        pad: ui.Insets.xy(10.0, 7.0)
+    })
+    let vfd_tag = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x6ca164u32, 1.0))
+        font: ui.Font { size_pt: 9.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.6 }
+    })
+    let oled_box = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x0e110du32, 1.0))
+        gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x161a14u32, 1.0), to: ui.Color.from_rgb(0x0a0c09u32, 1.0), vertical: true, rim_alpha: 0.14 })
+        border: .Some(ui.Color.from_rgb(0x4b4d44u32, 1.0))
+        border_w: 1.4
+        radius: 5.0
+        shadow_blur: 4.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.5
+        pad: ui.Insets.xy(12.0, 8.0)
+    })
+    let oled_caption = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x9a937eu32, 1.0))
+        font: ui.Font { size_pt: 9.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.8 }
+    })
+    let badge_box = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x281e14u32, 1.0))
+        border: .Some(ui.Color.from_rgb(0xe4742au32, 1.0))
+        border_w: 1.0
+        radius: 3.0
+        pad: ui.Insets.xy(7.0, 2.5)
+    })
+    let badge_text = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xffc274u32, 1.0))
+        font: ui.Font { size_pt: 9.5, face: ui.FACE_TABULAR_MONO, explicit_face: true, letter_spacing: 1.0 }
+    })
+    let hint_mono = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xa8a390u32, 1.0))
+        font: ui.Font { size_pt: 9.2, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 0.6 }
+    })
+    let spec_plate = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x161815u32, 1.0))
+        gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x1d201cu32, 1.0), to: ui.Color.from_rgb(0x121411u32, 1.0), vertical: true, rim_alpha: 0.12 })
+        border: .Some(ui.Color.from_rgb(0x3a3c36u32, 1.0))
+        border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets.xy(7.0, 6.0)
+    })
+    let spec_tag = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x8a8675u32, 1.0))
+        font: ui.Font { size_pt: 8.5, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.2 }
+    })
+    let spec_num = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xe87b34u32, 1.0))
+        font: ui.Font { size_pt: 11.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.4 }
+    })
+    let transport_well = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x10110fu32, 1.0))
+        border: .Some(ui.Color.from_rgb(0x3c3e38u32, 1.0))
+        border_w: 1.2
+        radius: 6.0
+        pad: ui.Insets.xy(7.0, 7.0)
+    })
+    let play_base = ui.Color.from_rgb(if s.playing { 0xf26320u32 } else { 0xf2b22cu32 }, 1.0)
+    let start_key_style = v.style(ui.Style {
+        bg: .Some(play_base)
+        hover_bg: .Some(color_lift(play_base, 0.12))
+        pressed_bg: .Some(color_shade(play_base, 0.18))
+        gradient: .Some(ui.Gradient {
+            from: color_lift(play_base, 0.22)
+            to: color_shade(play_base, 0.2)
+            vertical: true
+            rim_alpha: 0.52
+        })
+        border: .Some(ui.Color.from_rgb(if s.playing { 0xffd0a0u32 } else { 0xffe49au32 }, 1.0))
+        hover_border: .Some(ui.Color.from_rgb(0xfff4d0u32, 1.0))
+        border_w: 1.5
+        radius: 4.5
+        shadow_blur: 7.0
+        shadow_dy: 3.5
+        shadow_alpha: 0.72
+        transition: ui_spring()
+    })
+    let start_text_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x181106u32, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font { size_pt: 11.5, face: ui.FACE_BOLD, explicit_face: true, letter_spacing: 1.0 }
+    })
+    let start_sub_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0x3a2810u32, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font { size_pt: 8.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.0 }
+    })
+    let tap_base = ui.Color.mix_srgb(ui.Color.from_rgb(0xd49d28u32, 1.0), ui.Color.from_rgb(0xfff09au32, 1.0), s.tap_pulse * 0.65)
+    let tap_key_style = v.style(ui.Style {
+        bg: .Some(tap_base)
+        hover_bg: .Some(color_lift(tap_base, 0.14))
+        pressed_bg: .Some(color_shade(tap_base, 0.18))
+        gradient: .Some(ui.Gradient {
+            from: color_lift(tap_base, 0.2)
+            to: color_shade(tap_base, 0.2)
+            vertical: true
+            rim_alpha: 0.45
+        })
+        border: .Some(ui.Color.from_rgb(if s.tap_pulse > 0.2 { 0xffffffu32 } else { 0xf4d278u32 }, 1.0))
+        hover_border: .Some(ui.Color.from_rgb(0xfff2c0u32, 1.0))
+        border_w: 1.3
+        radius: 4.5
+        shadow_blur: 5.0 + s.tap_pulse * 4.0
+        shadow_dy: 2.5
+        shadow_alpha: 0.62
+        scale: 1.0 + s.tap_pulse * 0.03
+        animate: true
+        transition: ui_spring()
+    })
+    let reset_base = ui.Color.from_rgb(0x323430u32, 1.0)
+    let reset_key_style = v.style(ui.Style {
+        bg: .Some(reset_base)
+        hover_bg: .Some(color_lift(reset_base, 0.12))
+        pressed_bg: .Some(color_shade(reset_base, 0.18))
+        gradient: .Some(ui.Gradient {
+            from: color_lift(reset_base, 0.14)
+            to: color_shade(reset_base, 0.22)
+            vertical: true
+            rim_alpha: 0.26
+        })
+        border: .Some(ui.Color.from_rgb(0x5f6159u32, 1.0))
+        hover_border: .Some(ui.Color.from_rgb(0xa4a296u32, 1.0))
+        border_w: 1.2
+        radius: 4.5
+        shadow_blur: 5.0
+        shadow_dy: 2.5
+        shadow_alpha: 0.62
+        transition: ui_spring()
+    })
+    let reset_text_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xefe8d6u32, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font { size_pt: 10.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 0.9 }
+    })
+    let step_num_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(0xdcd6c2u32, 1.0))
+        font: ui.Font { size_pt: 10.0, face: ui.FACE_TABULAR_MONO, explicit_face: true }
+    })
+
+    v.col("console", ui.Box { h: .Fill, gap: 8.0, style: root }) { mut v =>
+        bind_shortcuts(mut v)
+        // Top chassis faceplate header
+        v.row("header", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            if !s.title_logo.is_none() {
+                v.image("name", ui.Size { w: 332.0, h: 49.0 }, s.title_logo)
+            } else {
+                v.text("name", "808  BLOOD CONSOLE", title)
+            }
             v.space()
-            v.text("status", if !s.audio_ready { "SAMPLES UNAVAILABLE" } else if s.playing { "PLAYING" } else if s.file_status == 2u32 { "FILE ERROR" } else { "READY" }, label)
-            console_button(mut v, "grid", "Grid edition", false, .Panel)
-        }
-        v.row("upper", ui.Box { gap: 12.0, align: .Start }) { mut v =>
-            v.col("transport", ui.Box { w: .Fixed { pt: 292.0 }, gap: 10.0, style: panel }) { mut v =>
-                v.text("label", "TRANSPORT", label)
-                v.text("readout", "${s.bpm.to_u32()} BPM   /   BANK ${s.bank + 1u64}", readout)
-                v.row("knobs", ui.Box.row(5.0)) { mut v =>
-                    console_knob(mut v, "tempo", "TEMPO", s.bpm, 40.0, 240.0, "", |n| .Tempo(n))
-                    console_knob(mut v, "swing", "SWING", s.swing, 0.0, 75.0, "%", |n| .Swing(n))
-                    console_knob(mut v, "master", "MASTER", s.master, 0.0, 100.0, "%", |n| .Master(n))
-                }
-                v.row("buttons", ui.Box.row(10.0)) { mut v =>
-                    console_button(mut v, "play", if s.playing { "STOP" } else { "START" }, true, .Play)
-                    console_button(mut v, "stop", "RESET / STOP", false, .Stop)
+            v.text("tagline", "RHYTHM COMPOSER  •  COMPUTER CONTROLLED", subtitle_silk)
+            v.canvas("status_led", ui.Size { w: 14.0, h: 14.0 }) { mut c, _ =>
+                let center = ui.canvas.Pt { x: 7.0, y: 7.0 }
+                if s.playing {
+                    c.ring(center, 5.2 + s.beat_pulse * 1.5, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0xff4e24u32, 0.3 + s.beat_pulse * 0.45) })
+                    c.ring(center, 2.6, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 5.2, ink: ui.Color.from_rgb(0xff9858u32, 0.9 + s.beat_pulse * 0.1) })
+                } else if s.toast_timer > 0.0 {
+                    c.ring(center, 4.8, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 2.5, ink: ui.Color.from_rgb(0x88e464u32, 0.4) })
+                    c.ring(center, 2.4, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.8, ink: ui.Color.from_rgb(0xbcf89cu32, 0.95) })
+                } else {
+                    c.ring(center, 2.4, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.8, ink: ui.Color.from_rgb(0x52312au32, 0.9) })
                 }
             }
-            v.col("voicepanel", ui.Box { gap: 10.0, style: panel }) { mut v =>
-                v.row("heading", ui.Box.row(6.0)) { mut v =>
-                    v.text("label", "VOICE SELECT", label)
+            v.decorative()
+            v.text("status", status_label(s), label)
+            mode_toggle_button(mut v, "grid", "GRID EDITION", .Panel)
+        }
+        // Signature TR-808 burnt-orange faceplate datum rule with top chassis screws
+        v.canvas("datum", ui.Size { w: 974.0, h: 10.0 }) { mut c, _ =>
+            c.line(ui.canvas.Pt { x: 18.0, y: 5.0 }, ui.canvas.Pt { x: 956.0, y: 5.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xe85a26u32, 0.92), width: 2.0 })
+            c.line(ui.canvas.Pt { x: 18.0, y: 7.0 }, ui.canvas.Pt { x: 956.0, y: 7.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x0b0c0au32, 0.7), width: 1.0 })
+            draw_screw(mut c, 6.0, 5.0)
+            draw_screw(mut c, 968.0, 5.0)
+        }
+        v.decorative()
+
+        // Upper deck: Transport (left) and Voice Select + Channel Strip (right) — exact matched height!
+        v.row("upper", ui.Box { gap: 12.0, align: .Start }) { mut v =>
+            v.col("transport", ui.Box { w: .Fixed { pt: 304.0 }, h: .Fixed { pt: 386.0 }, gap: 10.0, style: upper_panel }) { mut v =>
+                v.row("t_head", ui.Box { align: .Center }) { mut v =>
+                    v.text("label", "TRANSPORT", label)
                     v.space()
-                    v.text("code", VOICE_CODES[s.selected_voice], label)
+                    let step_str = if s.playing && s.playhead < 16u32 {
+                        let n = s.playhead + 1u32
+                        if n < 10u32 { "STEP 0${n}" } else { "STEP ${n}" }
+                    } else if s.next_step > 0u32 {
+                        let n = s.next_step + 1u32
+                        if n < 10u32 { "PAUSED 0${n}" } else { "PAUSED ${n}" }
+                    } else {
+                        "STANDBY"
+                    }
+                    v.text("step_info", step_str, vfd_tag)
+                }
+                v.col("readout", ui.Box { gap: 4.0, style: vfd_box }) { mut v =>
+                    v.row("tags", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                        v.text("bpm_tag", "TEMPO / BPM", vfd_tag)
+                        v.space()
+                        v.text("bank_tag", if s.chain { "CHAIN" } else { "BANK" }, vfd_tag)
+                    }
+                    v.canvas("vfd", ui.Size { w: 252.0, h: 36.0 }) { mut c, _ =>
+                        let bpm_i = s.bpm.to_u32()
+                        let d0 = (bpm_i / 100u32) % 10u32
+                        let d1 = (bpm_i / 10u32) % 10u32
+                        let d2 = bpm_i % 10u32
+                        let lit_g = ui.Color.mix_srgb(ui.Color.from_rgb(0xa4ec74u32, 1.0), ui.Color.from_rgb(0xe0ffc6u32, 1.0), s.beat_pulse * 0.45)
+                        let glow_g = ui.Color.from_rgb(0x7be04cu32, 0.24 + s.beat_pulse * 0.18)
+                        let dim_g = ui.Color.from_rgb(0x182b1fu32, 0.85)
+                        draw_7seg_digit(mut c, 4.0, 4.0, 15.0, 28.0, d0, bpm_i < 100u32, glow_g, lit_g, dim_g)
+                        draw_7seg_digit(mut c, 27.0, 4.0, 15.0, 28.0, d1, bpm_i < 10u32, glow_g, lit_g, dim_g)
+                        draw_7seg_digit(mut c, 50.0, 4.0, 15.0, 28.0, d2, false, glow_g, lit_g, dim_g)
+                        let beat_ix = if s.playing && s.playhead < 16u32 { s.playhead / 4u32 } else { 4u32 }
+                        for b in 0..4u32 {
+                            let bx = 96.0 + b.to_f32() * 15.0
+                            let active_b = s.playing && beat_ix == b
+                            let bcol = if active_b {
+                                ui.Color.mix_srgb(ui.Color.from_rgb(0xf46a28u32, 1.0), ui.Color.from_rgb(0xffe8a4u32, 1.0), s.beat_pulse)
+                            } else {
+                                ui.Color.from_rgb(0x1c2e22u32, 0.9)
+                            }
+                            if active_b {
+                                c.line(ui.canvas.Pt { x: bx, y: 18.0 }, ui.canvas.Pt { x: bx + 9.0, y: 18.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf45d20u32, 0.4), width: 9.0 })
+                            }
+                            c.line(ui.canvas.Pt { x: bx, y: 18.0 }, ui.canvas.Pt { x: bx + 9.0, y: 18.0 }, ui.canvas.StrokeStyle { ink: bcol, width: 4.5 })
+                        }
+                        c.line(ui.canvas.Pt { x: 176.0, y: 4.0 }, ui.canvas.Pt { x: 176.0, y: 32.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x283c2eu32, 0.9), width: 1.2 })
+                        let lit_a = ui.Color.from_rgb(0xf5b458u32, 1.0)
+                        let glow_a = ui.Color.from_rgb(0xf09a38u32, 0.28)
+                        let dim_a = ui.Color.from_rgb(0x282118u32, 0.85)
+                        draw_7seg_digit(mut c, 224.0, 4.0, 15.0, 28.0, (s.bank + 1u64).to_u32(), false, glow_a, lit_a, dim_a)
+                    }
+                    v.decorative()
+                }
+                // Hero TR-808 TEMPO dial flanked by SWING (ivory cap) & MASTER (burnt-orange cap)
+                v.row("knobs", ui.Box { gap: 6.0, align: .Center, justify: .Center }) { mut v =>
+                    console_knob(mut v, "swing", "SWING", .Swing, s.swing, 0.0, 75.0, "%", 64.0, 76.0, 0xddd6c0u32, false, |n| .Swing(n))
+                    console_knob(mut v, "tempo", "TEMPO", .Tempo, s.bpm, 40.0, 240.0, " BPM", 104.0, 112.0, 0xea6428u32, true, |n| .Tempo(n))
+                    console_knob(mut v, "master", "MASTER", .Master, s.master, 0.0, 100.0, "%", 64.0, 76.0, 0xea5c26u32, false, |n| .Master(n))
+                }
+                v.space()
+                v.canvas("t_rule", ui.Size { w: 276.0, h: 4.0 }) { mut c, _ =>
+                    c.line(ui.canvas.Pt { x: 0.0, y: 2.0 }, ui.canvas.Pt { x: 276.0, y: 2.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xe85a26u32, 0.5), width: 1.2 })
+                }
+                v.decorative()
+                v.row("run_label", ui.Box { align: .Center }) { mut v =>
+                    v.text("run_cap", "PLAYBACK CONTROL", oled_caption)
+                    v.space()
+                    v.text("run_mode", if s.playing { "RUNNING" } else if s.next_step > 0u32 { "PAUSED" } else { "STOPPED" }, vfd_tag)
+                }
+                // Recessed switch well: START/STOP + TR-808 yellow TAP TEMPO + RESET
+                v.row("buttons", ui.Box { gap: 7.0, align: .Center, style: transport_well }) { mut v =>
+                    v.stack("play_wrap", ui.Box { w: .Fill, h: .Fixed { pt: 52.0 } }) { mut v =>
+                        v.button_box("play", "", .Fill, .Fill, start_key_style, .Play)
+                        v.describe_label(if s.playing { "Pause playback" } else { "Start playback" })
+                        v.canvas("keycap", ui.Size { w: 124.0, h: 52.0 }) { mut c, _ =>
+                            c.line(ui.canvas.Pt { x: 8.0, y: 44.0 }, ui.canvas.Pt { x: 116.0, y: 44.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x000000u32, 0.25), width: 1.8 })
+                            c.line(ui.canvas.Pt { x: 8.0, y: 7.0 }, ui.canvas.Pt { x: 116.0, y: 7.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xffffffu32, 0.28), width: 1.2 })
+                        }
+                        v.decorative()
+                        v.col("play_lbl", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+                            v.decorative()
+                            v.text("main", if s.playing { "PAUSE" } else { "START" }, start_text_style)
+                            v.text("sub", "SPACE", start_sub_style)
+                        }
+                    }
+                    v.stack("tap_wrap", ui.Box { w: .Fixed { pt: 58.0 }, h: .Fixed { pt: 52.0 } }) { mut v =>
+                        v.button_box("tap", "", .Fill, .Fill, tap_key_style, .TapTempo)
+                        v.describe_label("Tap tempo")
+                        v.col("tap_lbl", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+                            v.decorative()
+                            v.text("main", "TAP", start_text_style)
+                            v.text("sub", "BPM", start_sub_style)
+                        }
+                    }
+                    v.stack("stop_wrap", ui.Box { w: .Fixed { pt: 64.0 }, h: .Fixed { pt: 52.0 } }) { mut v =>
+                        v.button_box("stop", "", .Fill, .Fill, reset_key_style, .Stop)
+                        v.describe_label("Reset and stop")
+                        v.col("stop_lbl", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+                            v.decorative()
+                            v.text("main", "RESET", reset_text_style)
+                        }
+                    }
+                }
+            }
+
+            v.col("voicepanel", ui.Box { w: .Fill, h: .Fixed { pt: 386.0 }, gap: 9.0, style: upper_panel }) { mut v =>
+                v.row("heading", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    v.text("label", "VOICE SELECT", label)
+                    v.text("rclick_hint", "·  KEYS Q–B  ·  RIGHT-CLICK AUDITION", oled_caption)
+                    v.space()
+                    v.row("code_pill", ui.Box { w: .Hug, style: badge_box }) { mut v =>
+                        v.text("code", VOICE_CODES[s.selected_voice], badge_text)
+                    }
                 }
                 v.row("row1", ui.Box.row(6.0)) { mut v =>
                     for i in 0..6u64 { console_voice(mut v, s, i) }
@@ -160,71 +811,231 @@ fn draw_console(s: State, mut v: ui.View<Msg>) {
                 }
                 v.row("row3", ui.Box.row(6.0)) { mut v =>
                     for i in 12..17u64 { console_voice(mut v, s, i) }
+                    v.col("spec_plate", ui.Box { w: .Fixed { pt: 100.0 }, h: .Fixed { pt: 52.0 }, gap: 3.0, justify: .Center, style: spec_plate }) { mut v =>
+                        v.text("m1", "TR-808", spec_num)
+                        v.canvas("stripe", ui.Size { w: 84.0, h: 6.0 }) { mut c, _ =>
+                            c.line(ui.canvas.Pt { x: 0.0, y: 1.5 }, ui.canvas.Pt { x: 20.0, y: 1.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xe53b24u32, 0.95), width: 2.5 })
+                            c.line(ui.canvas.Pt { x: 21.0, y: 1.5 }, ui.canvas.Pt { x: 41.0, y: 1.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf47b20u32, 0.95), width: 2.5 })
+                            c.line(ui.canvas.Pt { x: 42.0, y: 1.5 }, ui.canvas.Pt { x: 62.0, y: 1.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf2cf29u32, 0.95), width: 2.5 })
+                            c.line(ui.canvas.Pt { x: 63.0, y: 1.5 }, ui.canvas.Pt { x: 84.0, y: 1.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xebe4ceu32, 0.92), width: 2.5 })
+                        }
+                        v.decorative()
+                        v.text("m2", "16-CH PCM", spec_tag)
+                    }
                 }
-                v.row("editing", ui.Box.row(12.0)) { mut v =>
+                v.canvas("v_rule", ui.Size { w: 630.0, h: 4.0 }) { mut c, _ =>
+                    c.line(ui.canvas.Pt { x: 0.0, y: 2.0 }, ui.canvas.Pt { x: 630.0, y: 2.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xe85a26u32, 0.55), width: 1.2 })
+                }
+                v.decorative()
+                v.space()
+                v.row("editing", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                     let i = s.selected_voice
-                    v.col("voice", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
-                        v.text("edit", "EDITING", label)
-                        v.text("name", if i == 16u64 { "Accent" } else { VOICES[i] }, title)
-                        v.text("hint", if i == 16u64 { "Emphasize selected beats" } else { "Program this voice below" }, label)
+                    let vp = s.voice_pulse[i]
+                    let voice_title_style = v.style(ui.Style {
+                        color: .Some(ui.Color.mix_srgb(ui.Color.from_rgb(0xf4aa54u32, 1.0), ui.Color.from_rgb(0xffe9b5u32, 1.0), vp * 0.7))
+                        font: ui.Font { size_pt: 20.0, face: ui.FACE_MONO, explicit_face: true, letter_spacing: 1.8 }
+                    })
+                    v.col("voice", ui.Box { w: .Fill, gap: 6.0, style: oled_box }) { mut v =>
+                        v.row("meta", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                            v.text("edit", "ACTIVE CHANNEL", oled_caption)
+                            v.space()
+                            let ch_num = if i + 1u64 < 10u64 { "0${i + 1u64}" } else { "${i + 1u64}" }
+                            v.row("ch_pill", ui.Box { w: .Hug, style: badge_box }) { mut v =>
+                                v.text("ch_badge", "${ch_num} · ${VOICE_CODES[i]} · [${VOICE_KEYS[i]}]", badge_text)
+                            }
+                        }
+                        v.text("name", VOICE_UPPER[i], voice_title_style)
+                        v.canvas("meter", ui.Size { w: 236.0, h: 12.0 }) { mut c, _ =>
+                            c.line(ui.canvas.Pt { x: 0.0, y: 3.0 }, ui.canvas.Pt { x: 78.0, y: 3.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xe53b24u32, 0.95), width: 2.0 })
+                            c.line(ui.canvas.Pt { x: 0.0, y: 5.5 }, ui.canvas.Pt { x: 78.0, y: 5.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf47b20u32, 0.95), width: 2.0 })
+                            c.line(ui.canvas.Pt { x: 0.0, y: 8.0 }, ui.canvas.Pt { x: 78.0, y: 8.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf2cf29u32, 0.95), width: 2.0 })
+                            c.line(ui.canvas.Pt { x: 0.0, y: 10.5 }, ui.canvas.Pt { x: 78.0, y: 10.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xebe4ceu32, 0.92), width: 1.8 })
+                            for seg in 0..10u32 {
+                                let sx = 96.0 + seg.to_f32() * 14.0
+                                let thresh = (seg.to_f32() + 0.5) / 10.0
+                                let lit_seg = vp >= thresh
+                                let seg_c = if !lit_seg {
+                                    ui.Color.from_rgb(0x242721u32, 0.95)
+                                } else if seg < 6u32 {
+                                    ui.Color.from_rgb(0x88e464u32, 1.0)
+                                } else if seg < 8u32 {
+                                    ui.Color.from_rgb(0xf4c444u32, 1.0)
+                                } else {
+                                    ui.Color.from_rgb(0xf04828u32, 1.0)
+                                }
+                                if lit_seg {
+                                    c.line(ui.canvas.Pt { x: sx, y: 6.5 }, ui.canvas.Pt { x: sx + 9.0, y: 6.5 }, ui.canvas.StrokeStyle { ink: ui.Color.with_alpha(seg_c, 0.32), width: 9.0 })
+                                }
+                                c.line(ui.canvas.Pt { x: sx, y: 6.5 }, ui.canvas.Pt { x: sx + 9.0, y: 6.5 }, ui.canvas.StrokeStyle { ink: seg_c, width: 5.0 })
+                            }
+                        }
+                        v.decorative()
+                        v.text("hint", if i == 16u64 { "BOOSTS GAIN ON ACCENTED STEPS · ⌫ CLR ROW" } else { "PROGRAM STEPS BELOW · ⏎ AUDITION · ⌫ CLR ROW" }, hint_mono)
                     }
                     if i < 16u64 {
-                        console_knob(mut v, "level", "LEVEL", s.levels[i], 0.0, 100.0, "%", |n| .Level { voice: i, value: n })
-                        console_knob(mut v, "tune", "TUNE", s.pitch[i], -12.0, 12.0, " st", |n| .Pitch { voice: i, value: n })
-                        v.col("voicebuttons", ui.Box { w: .Hug, gap: 5.0 }) { mut v =>
-                            console_button(mut v, "audition", "AUDITION", false, .Hit(i))
-                            console_button(mut v, "mute", "MUTE", s.muted[i], .Mute(i))
-                            console_button(mut v, "solo", "SOLO", s.solo[i], .Solo(i))
+                        console_knob(mut v, "level", "LEVEL", .VoiceLevel(i), s.levels[i], 0.0, 100.0, "%", 72.0, 82.0, 0xea5c26u32, false, |n| .Level { voice: i, value: n })
+                        console_knob(mut v, "tune", "TUNE", .VoicePitch(i), s.pitch[i], -12.0, 12.0, " st", 72.0, 82.0, 0xe0d9c4u32, false, |n| .Pitch { voice: i, value: n })
+                        v.col("voicebuttons", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                            channel_action_button(mut v, "audition", "AUDITION", false, 0xea7a28u32, .Hit(i))
+                            channel_action_button(mut v, "mute", "MUTE", s.muted[i], 0xe2422cu32, .Mute(i))
+                            channel_action_button(mut v, "solo", "SOLO", s.solo[i], 0x52c86eu32, .Solo(i))
+                        }
+                    } else {
+                        // Real hardware ACCENT LEVEL knob + Clear Row button when Accent track is active!
+                        console_knob(mut v, "accent_level", "ACCENT", .Accent, s.accent_level, 0.0, 100.0, "%", 72.0, 88.0, 0xea5c26u32, false, |n| .AccentLevel(n))
+                        v.col("accentbuttons", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+                            channel_action_button(mut v, "clr_acc", "CLR ROW", false, 0xe2422cu32, .ClearVoice)
                         }
                     }
                 }
             }
         }
-        v.col("pattern", ui.Box { gap: 14.0, style: panel }) { mut v =>
-            v.row("memory", ui.Box.row(7.0)) { mut v =>
-                v.text("label", "PATTERN MEMORY", label)
-                for i in 0..4u64 { console_button(mut v, "bank${i}", "${i + 1u64}", s.bank == i, .Bank(i)) }
+
+        // Lower Sequencer Deck
+        v.col("pattern", ui.Box { h: .Fill, gap: 9.0, style: lower_deck }) { mut v =>
+            v.row("memory", ui.Box { gap: 5.0, align: .Center }) { mut v =>
+                v.text("label", "BANK", label)
+                for i in 0..4u64 {
+                    bank_button(mut v, "bank${i}", "${i + 1u64}", s.bank == i, pattern_has_hits(s.patterns[i]), .Bank(i))
+                }
+                console_button(mut v, "chain", "CHAIN", s.chain, .ToggleChain)
+                console_button(mut v, "copy", "CPY", s.has_clip, .CopyBank)
+                console_button(mut v, "paste", "PST", false, .PasteBank)
                 v.space()
                 v.text("length", "STEPS", label)
                 for n in [4u32, 8u32, 12u32, 16u32] { console_button(mut v, "length${n}", "${n}", s.patterns[s.bank].length == n, .Length(n)) }
-                console_button(mut v, "starter", "STARTER", false, .Starter)
+                console_button(mut v, "starter", "PRESET", false, .Starter)
+                console_button(mut v, "undo", "UNDO", s.has_undo, .Undo)
+                console_button(mut v, "clrrow", "CLR ROW", false, .ClearVoice)
                 console_button(mut v, "clear", "CLEAR", false, .Clear)
-                console_button(mut v, "export", "EXPORT", false, .ExportFile)
-                console_button(mut v, "import", "IMPORT", false, .ImportFile)
+                console_button(mut v, "export", "EXP", false, .ExportFile)
+                console_button(mut v, "import", "IMP", false, .ImportFile)
             }
-            v.row("pads", ui.Box.row(6.0)) { mut v =>
+            // Authentic TR-808 brushed-silver beat subdivision / pre-scale ruler + accent pips!
+            v.canvas("ruler", ui.Size { w: 946.0, h: 20.0 }) { mut c, _ =>
+                let col_w = 930.0 / 16.0
+                let left_off = 8.0
+                for grp in 0..4u32 {
+                    let gx0 = left_off + grp.to_f32() * 4.0 * col_w + 2.0
+                    let gx1 = left_off + (grp + 1u32).to_f32() * 4.0 * col_w - 2.0
+                    let active_grp = s.playing && s.playhead < 16u32 && (s.playhead / 4u32) == grp
+                    let bar_c = ui.Color.from_rgb(if active_grp { 0xd0d4c8u32 } else { 0x8e938au32 }, if active_grp { 0.92 } else { 0.55 })
+                    c.line(ui.canvas.Pt { x: gx0, y: 5.0 }, ui.canvas.Pt { x: gx1, y: 5.0 }, ui.canvas.StrokeStyle { ink: bar_c, width: 3.5 })
+                    let gmid = (gx0 + gx1) * 0.5
+                    c.line(ui.canvas.Pt { x: gx0, y: 11.5 }, ui.canvas.Pt { x: gmid - 3.0, y: 11.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x737870u32, 0.55), width: 2.0 })
+                    c.line(ui.canvas.Pt { x: gmid + 3.0, y: 11.5 }, ui.canvas.Pt { x: gx1, y: 11.5 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0x737870u32, 0.55), width: 2.0 })
+                    let pip_c = if grp == 0u32 { 0xe53b24u32 } else if grp == 1u32 { 0xf47b20u32 } else if grp == 2u32 { 0xf2cf29u32 } else { 0xebe4ceu32 }
+                    c.line(ui.canvas.Pt { x: gx0, y: 5.0 }, ui.canvas.Pt { x: gx0 + 10.0, y: 5.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(pip_c, 0.95), width: 3.5 })
+                }
+                // Show tiny gold accent pips above every step that has Accent programmed!
+                for stp in 0..16u32 {
+                    if drum.hit(s.patterns[s.bank].rows[16], stp) == 1u32 {
+                        let ax = left_off + (stp.to_f32() + 0.5) * col_w
+                        c.line(ui.canvas.Pt { x: ax - 5.0, y: 17.0 }, ui.canvas.Pt { x: ax + 5.0, y: 17.0 }, ui.canvas.StrokeStyle { ink: ui.Color.from_rgb(0xf4cf48u32, 0.9), width: 2.4 })
+                    }
+                }
+                if s.playing && s.playhead < 16u32 {
+                    let px = left_off + (s.playhead.to_f32() + 0.5) * col_w
+                    c.ring(ui.canvas.Pt { x: px, y: 11.5 }, 4.5, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 3.0, ink: ui.Color.from_rgb(0xff5226u32, 0.45) })
+                    c.ring(ui.canvas.Pt { x: px, y: 11.5 }, 2.2, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.4, ink: ui.Color.from_rgb(0xfff2c0u32, 1.0) })
+                }
+            }
+            v.decorative()
+            // Recessed black switch well holding the 16 glossy molded TR-808 step keys
+            v.row("pads", ui.Box { gap: 5.0, style: key_well }) { mut v =>
                 for j in 0..16u32 {
                     let on = drum.hit(s.patterns[s.bank].rows[s.selected_voice], j) == 1u32
-                    let hue = if j < 4u32 { 0xe17c65u32 } else if j < 8u32 { 0xd99353u32 } else if j < 12u32 { 0xd3b768u32 } else { 0xc5c5acu32 }
+                    let hue = if j < 4u32 { 0xe53b24u32 } else if j < 8u32 { 0xf47b20u32 } else if j < 12u32 { 0xf0ce2au32 } else { 0xebe4ceu32 }
                     let current = s.playing && s.playhead == j
-                    v.col_ix(j.to_u64(), ui.Box { gap: 4.0, w: .Fill, align: .Center }) { mut v =>
-                        v.text("number", "${j + 1u32}", label)
+                    let pulse = s.pad_pulse[j.to_u64()]
+                    let base_c = ui.Color.from_rgb(hue, 1.0)
+                    let active_glow = if on { pulse * 0.25 } else { pulse * 0.1 }
+                    let pad_c = color_lift(base_c, active_glow)
+                    let border_base = color_shade(base_c, 0.32)
+                    let border_c = if current {
+                        ui.Color.from_rgb(0xffffffu32, 1.0)
+                    } else if pulse > 0.05 {
+                        ui.Color.mix_srgb(border_base, ui.Color.from_rgb(0xfff4d0u32, 1.0), pulse)
+                    } else {
+                        border_base
+                    }
+                    let punch = if on { pulse * 0.04 } else { pulse * 0.018 }
+                    let dim_step = j >= s.patterns[s.bank].length
+                    v.col_ix(j.to_u64(), ui.Box { gap: 5.0, w: .Fill, align: .Center }) { mut v =>
+                        v.text("number", "${j + 1u32}", step_num_style)
                         let st = v.style(ui.Style {
-                            bg: .Some(ui.Color.from_rgb(hue, 1.0))
-                            color: .Some(ui.Color.from_rgb(if on { 0xfff2abu32 } else { 0x30281eu32 }, 1.0))
-                            border: .Some(ui.Color.from_rgb(if current { 0xffffffu32 } else { 0xb59d7au32 }, 1.0))
-                            border_w: if current { 3.0 } else { 1.0 }
+                            bg: .Some(pad_c)
+                            hover_bg: .Some(color_lift(pad_c, 0.14))
+                            pressed_bg: .Some(color_shade(pad_c, 0.18))
+                            gradient: .Some(ui.Gradient {
+                                from: color_lift(pad_c, 0.22)
+                                to: color_shade(pad_c, 0.2)
+                                vertical: true
+                                rim_alpha: 0.48
+                            })
+                            border: .Some(border_c)
+                            hover_border: .Some(ui.Color.from_rgb(0xfff4d8u32, 1.0))
+                            pressed_border: .Some(color_shade(border_c, 0.25))
+                            border_w: if current { 2.5 } else if pulse > 0.2 { 1.8 } else { 1.2 }
                             radius: 5.0
-                            shadow_blur: 3.0
-                            shadow_dy: 4.0
-                            shadow_alpha: 0.5
-                            text_align: .Some(.Center)
-                            font: ui.Font.sized(21.0, ui.FACE_SEMIBOLD)
-                            opacity: if j >= s.patterns[s.bank].length { 0.4 } else { 1.0 }
+                            shadow_blur: 6.0 + pulse * 4.0
+                            shadow_dy: 4.5
+                            shadow_alpha: 0.65
+                            scale: 1.0 + punch
+                            opacity: if dim_step { 0.35 } else { 1.0 }
                             pad: ui.Insets.zero()
+                            animate: true
+                            transition: ui.Transition.Curve(motion.Spring { duration: 0.13, bounce: 0.32 })
                         })
-                        v.button_box("pad", "●", .Fill, .Fixed { pt: 94.0 }, st, .Step { voice: s.selected_voice, step: j })
-                        v.describe_label("Step ${j + 1u32}")
+                        v.stack("padstack", ui.Box { w: .Fill, h: .Fixed { pt: 112.0 }, align: .Center, justify: .Center }) { mut v =>
+                            v.button_box("pad", "", .Fill, .Fill, st, .Step { voice: s.selected_voice, step: j })
+                            v.describe_label("Step ${j + 1u32}")
+                            v.canvas("led", ui.Size { w: 53.0, h: 112.0 }) { mut c, _ =>
+                                let led_pt = ui.canvas.Pt { x: 26.5, y: 20.0 }
+                                c.ring(led_pt, 7.6, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.from_rgb(0x181512u32, 0.88) })
+                                c.ring(led_pt, 5.4, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.2, ink: ui.Color.from_rgb(0x26120eu32, 0.92) })
+                                if on {
+                                    let halo_a = 0.34 + pulse * 0.45
+                                    c.ring(led_pt, 10.8 + pulse * 3.5, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 5.5, ink: ui.Color.from_rgb(0xff3818u32, halo_a) })
+                                    c.ring(led_pt, 7.2 + pulse * 1.4, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 3.6, ink: ui.Color.from_rgb(0xff782au32, 0.65 + pulse * 0.3) })
+                                    let core_c = ui.Color.mix_srgb(ui.Color.from_rgb(0xffde84u32, 1.0), ui.Color.from_rgb(0xffffffu32, 1.0), 0.35 + pulse * 0.65)
+                                    c.ring(led_pt, 2.8, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 5.6, ink: core_c })
+                                } else {
+                                    let unlit = ui.Color.mix_srgb(ui.Color.from_rgb(0x3a1812u32, 0.95), ui.Color.from_rgb(0x9a3a22u32, 0.95), pulse * 0.65)
+                                    c.ring(led_pt, 2.8, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 5.6, ink: unlit })
+                                    c.line(ui.canvas.Pt { x: 24.2, y: 17.6 }, ui.canvas.Pt { x: 25.8, y: 17.6 }, ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.from_rgb(0xffffffu32, 0.28) })
+                                }
+                                c.line(ui.canvas.Pt { x: 6.0, y: 84.0 }, ui.canvas.Pt { x: 47.0, y: 84.0 }, ui.canvas.StrokeStyle { width: 1.6, ink: ui.Color.from_rgb(0x000000u32, 0.26) })
+                                c.line(ui.canvas.Pt { x: 6.0, y: 85.8 }, ui.canvas.Pt { x: 47.0, y: 85.8 }, ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color.from_rgb(0xffffffu32, 0.28) })
+                                c.line(ui.canvas.Pt { x: 4.0, y: 106.0 }, ui.canvas.Pt { x: 49.0, y: 106.0 }, ui.canvas.StrokeStyle { width: 2.5, ink: ui.Color.from_rgb(0x000000u32, 0.22) })
+                            }
+                            v.decorative()
+                        }
                     }
                 }
             }
-            v.text("legend", "●  Light = programmed     /     White border = playhead     /     Select a voice, then click pads", label)
+            v.row("legend_row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.canvas("legend_led", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ =>
+                    let p = ui.canvas.Pt { x: 6.0, y: 6.0 }
+                    c.ring(p, 4.5, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 2.5, ink: ui.Color.from_rgb(0xff3e1cu32, 0.45) })
+                    c.ring(p, 2.2, 0.0, 6.2831853, 1.0, ui.canvas.StrokeStyle { width: 4.4, ink: ui.Color.from_rgb(0xffe28au32, 1.0) })
+                }
+                v.decorative()
+                v.text("legend", "SPACE PLAY  ·  ESC RESET  ·  1–4 BANKS  ·  Q–B VOICES  ·  -/= BPM  ·  ⌘C/⌘V COPY/PASTE  ·  ⌘Z UNDO", hint_mono)
+                v.space()
+                v.text("beats", "GOLD BAR = ACCENT", hint_mono)
+            }
         }
-        v.space()
-        v.row("footer", ui.Box.row(8.0)) { mut v =>
-            v.text("kit", "16 VOICES   /   4 PATTERNS   /   CC0 SAMPLES", label)
+
+        // Bottom chassis rail with Phillips screws and silkscreen specs
+        v.row("footer", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            v.canvas("screw_l", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ => draw_screw(mut c, 6.0, 6.0) }
+            v.decorative()
+            v.text("kit", "16 VOICES   /   4 PATTERNS   /   CC0 SAMPLES", subtitle_silk)
             v.space()
-            v.text("engine", "BUILT IN BLOOD", label)
+            v.text("engine", "BUILT IN BLOOD", subtitle_silk)
+            v.canvas("screw_r", ui.Size { w: 12.0, h: 12.0 }) { mut c, _ => draw_screw(mut c, 6.0, 6.0) }
+            v.decorative()
         }
     }
 }
@@ -242,4 +1053,26 @@ test "console selection and pads edit the same pattern as grid" {
     let _ = on(mut s, .Panel, ui.Cmds.new<Msg>())
     assert !s.hardware
     assert drum.hit(s.patterns[0].rows[1], 3u32) == 1u32
+}
+
+test "console keyboard shortcuts control transport, voices, and banks" {
+    let s = State { hardware: true }
+    let w = ui.Scene.open<Msg>(1024u64, 1010.0, 805.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    // Space toggles play
+    w.input_with(mut s, .Key { key: .Space, mods: ui.Mods {} }, draw, on)
+    assert s.playing
+    // Escape resets and stops
+    w.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, on)
+    assert !s.playing
+    // 'w' selects Snare Drum (voice 1)
+    w.input_with(mut s, .Key { key: .Char { ch: 119u32 }, mods: ui.Mods {} }, draw, on)
+    assert s.selected_voice == 1u64
+    // '2' switches to Bank 2 (index 1)
+    w.input_with(mut s, .Key { key: .Char { ch: 50u32 }, mods: ui.Mods {} }, draw, on)
+    assert s.bank == 1u64
+    // '=' nudges tempo up by 1 BPM
+    w.input_with(mut s, .Key { key: .Char { ch: 61u32 }, mods: ui.Mods {} }, draw, on)
+    assert s.bpm == 121.0
 }

@@ -5,3 +5,4 @@ dist/
 native/src/shared_core.blood
 native/target/
 native/.blood/
+native/package.lock

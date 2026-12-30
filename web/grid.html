@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>808 / Blood — Grid</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"></head>
+<body>
+<main>
+<header><div><p class="eyebrow">RHYTHM WORKSTATION</p><h1>808<span>/</span>BLOOD</h1><p>Sixteen voices. Endless rhythm.</p></div><div><a href="index.html" style="color:#e5b65e;display:block;margin-bottom:8px">Console edition ↗</a><div class="status" id="status" role="status">Loading engine…</div></div></header>
+<section class="transport" aria-label="Transport">
+<button id="play" class="play" disabled>▶ Play</button><button id="stop">■ Stop</button>
+<label>Tempo <output id="tempoOut">120 BPM</output><input id="tempo" type="range" min="40" max="240" value="120"></label>
+<label>Swing <output id="swingOut">0%</output><input id="swing" type="range" min="0" max="75" value="0"></label>
+<label>Master <output id="masterOut">75%</output><input id="master" type="range" min="0" max="100" value="75"></label>
+<label>Length <select id="length"><option>16</option><option>12</option><option>8</option><option>4</option></select></label>
+</section>
+<section class="patternbar" aria-label="Patterns"><div class="banks" id="banks"></div><div class="actions"><button id="demo">Starter beat</button><button id="clear">Clear</button><button id="save">Export</button><button id="load">Import</button><input id="file" type="file" accept=".json,application/json" hidden></div></section>
+<section class="gridwrap" aria-label="Step sequencer"><div id="grid"></div></section>
+<footer><span>Click steps to program · click instrument names to audition · Space to play or stop</span><span>CC0 samples / Blood + Web Audio</span></footer>
+</main><script type="module" src="app.mjs"></script></body></html>
