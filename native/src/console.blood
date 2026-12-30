@@ -4,6 +4,12 @@ const VOICE_CODES: [str; 17] = [
     "BD", "SD", "CP", "CH", "OH", "LT", "MT", "HT", "LC", "MC", "HC", "RS", "CL", "MA", "CB", "CY", "ACC",
 ]
 
+const VOICE_LABELS: [str; 17] = [
+    "Bass Drum", "Snare Drum", "Hand Clap", "Closed Hi-Hat", "Open Hi-Hat",
+    "Low Tom", "Mid Tom", "High Tom", "Low Conga", "Mid Conga", "High Conga",
+    "Rim Shot", "Claves", "Maracas", "Cowbell", "Cymbal", "Accent",
+]
+
 fn console_label(mut v: ui.View<Msg>) -> ui.StyleId {
     v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xcabda0u32, 1.0)), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
 }
@@ -82,10 +88,27 @@ fn console_voice(mut v: ui.View<Msg>, s: State, i: u64) {
         radius: 4.0
         text_align: .Some(.Center)
         pad: ui.Insets.xy(3.0, 4.0)
-        font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
     })
-    v.button_box("voice${i}", VOICE_CODES[i], .Fixed { pt: 56.0 }, .Fixed { pt: 32.0 }, st, .SelectVoice(i))
-    v.describe_label(if i == 16u64 { "Select Accent" } else { "Select ${VOICES[i]}" })
+    let name_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(if selected { 0x302c1du32 } else { 0xe8dfcdu32 }, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+    })
+    let code_style = v.style(ui.Style {
+        color: .Some(ui.Color.from_rgb(if selected { 0x514632u32 } else { 0xb7b1a0u32 }, 1.0))
+        text_align: .Some(.Center)
+        font: ui.Font.sized(9.0, ui.FACE_SEMIBOLD)
+    })
+    v.stack("voice${i}", ui.Box.fixed(92.0, 48.0)) { mut v =>
+        v.button_box("action", "", .Fill, .Fill, st, .SelectVoice(i))
+        v.describe_label(if i == 16u64 { "Select Accent" } else { "Select ${VOICES[i]}" })
+        v.col("legend", ui.Box { w: .Fill, h: .Fill, gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.text_box("name", VOICE_LABELS[i], .Fill, .Hug, name_style)
+            v.text_box("code", VOICE_CODES[i], .Fill, .Hug, code_style)
+        }
+    }
 }
 
 fn draw_console(s: State, mut v: ui.View<Msg>) {
@@ -130,10 +153,13 @@ fn draw_console(s: State, mut v: ui.View<Msg>) {
                     v.text("code", VOICE_CODES[s.selected_voice], label)
                 }
                 v.row("row1", ui.Box.row(6.0)) { mut v =>
-                    for i in 0..9u64 { console_voice(mut v, s, i) }
+                    for i in 0..6u64 { console_voice(mut v, s, i) }
                 }
                 v.row("row2", ui.Box.row(6.0)) { mut v =>
-                    for i in 9..17u64 { console_voice(mut v, s, i) }
+                    for i in 6..12u64 { console_voice(mut v, s, i) }
+                }
+                v.row("row3", ui.Box.row(6.0)) { mut v =>
+                    for i in 12..17u64 { console_voice(mut v, s, i) }
                 }
                 v.row("editing", ui.Box.row(12.0)) { mut v =>
                     let i = s.selected_voice
@@ -208,7 +234,7 @@ test "console selection and pads edit the same pattern as grid" {
     let w = ui.Scene.open<Msg>(1024u64, 1010.0, 805.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-    let selector = ui.key("console").child("upper").child("voicepanel").child("row1").child("voice1")
+    let selector = ui.key("console").child("upper").child("voicepanel").child("row1").child("voice1").child("action")
     w.input_with(mut s, .Activate { id: selector }, draw, on)
     assert s.selected_voice == 1u64
     let _ = on(mut s, .Step { voice: s.selected_voice, step: 3u32 }, ui.Cmds.new<Msg>())

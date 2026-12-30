@@ -25,6 +25,7 @@ let scheduled=[], active=new Set(), hat=null;
 const stepButtons=[];
 const hardware = document.body.dataset.edition === 'hardware';
 const voiceCodes = ['BD','SD','CP','CH','OH','LT','MT','HT','LC','MC','HC','RS','CL','MA','CB','CY','ACC'];
+const voiceLabels = ['Bass Drum','Snare Drum','Hand Clap','Closed Hi-Hat','Open Hi-Hat','Low Tom','Mid Tom','High Tom','Low Conga','Mid Conga','High Conga','Rim Shot','Claves','Maracas','Cowbell','Cymbal','Accent'];
 let selectedVoice = 0;
 function updateDial(input) {
   if (!input || !input.closest('.dial')) return;
@@ -53,8 +54,11 @@ function makeDial(i,key,label,min,max,suffix) {
 function drawHardware(){
   $('voices').replaceChildren(...voiceCodes.map((code,i)=>{
     const name=i===16?'Accent':voices[i][1];
-    const b=textButton(code,'Select '+name,()=>{selectedVoice=i;draw();},'voice-select-button');
-    b.classList.toggle('active',i===selectedVoice);b.setAttribute('aria-pressed',String(i===selectedVoice));b.title=name;return b;
+    const b=textButton('','Select '+name,()=>{selectedVoice=i;draw();},'voice-select-button');
+    const label=document.createElement('span');label.className='voice-name';label.textContent=voiceLabels[i];
+    const abbreviation=document.createElement('span');abbreviation.className='voice-code';abbreviation.textContent=code;
+    b.append(label,abbreviation);
+    b.classList.toggle('active',i===selectedVoice);b.setAttribute('aria-pressed',String(i===selectedVoice));b.title=voiceLabels[i];return b;
   }));
   const i=selectedVoice,name=i===16?'Accent':voices[i][1];
   $('voiceCode').textContent=String(i+1).padStart(2,'0')+' · '+voiceCodes[i];
