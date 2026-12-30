@@ -979,6 +979,7 @@ function syncLiveUI() {
   updateStatusUI();
   updateTransportDisplays();
   if (refs.playBtn) {
+    refs.playBtn.disabled = !engine;
     refs.playBtn.classList.toggle('playing', playing);
     if (refs.playMain) refs.playMain.textContent = playing ? 'PAUSE' : 'START';
     else refs.playBtn.textContent = playing ? 'PAUSE' : 'START';
