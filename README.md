@@ -49,7 +49,7 @@ Independent project, unaffiliated with Roland.
 
 The desktop target uses Blood's GPU-rendered `ui` toolkit and AVFoundation sample playback. It shares `src/core.blood` with the browser build and ships the same 16 CC0 WAV files inside a macOS app bundle. The desktop UI includes the step grid, four patterns, swing, accents, transport, mixer, automatic persistence, and compatible JSON import/export.
 
-On an Apple Silicon Mac with Xcode Command Line Tools 16.3 or newer, install Blood 0.0.27 as above, then run:
+On an Apple Silicon Mac running macOS 15 or later with Xcode Command Line Tools 16.3 or newer, install Blood 0.0.27 as above, then run:
 
 ```sh
 ./scripts/build-native.sh
