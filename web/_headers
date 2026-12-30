@@ -1,0 +1,16 @@
+/
+  Cache-Control: no-store
+/index.html
+  Cache-Control: no-store
+/grid
+  Cache-Control: no-store
+/grid/
+  Cache-Control: no-store
+/grid.html
+  Cache-Control: no-store
+/hardware
+  Cache-Control: no-store
+/hardware/
+  Cache-Control: no-store
+/hardware.html
+  Cache-Control: no-store
