@@ -29,9 +29,10 @@ jobs:
           blood --version
           ./scripts/build.sh
           node --check web/app.mjs
+          node scripts/stamp-web.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: web
+          path: dist/web
   deploy:
     needs: build
     runs-on: ubuntu-latest
