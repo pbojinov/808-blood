@@ -1,0 +1,9 @@
+Package {
+    name: "blood808"
+    toolchain: "0.0.27"
+    src: "src"
+    entry: "drum.root"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["drum_*"] }
+}

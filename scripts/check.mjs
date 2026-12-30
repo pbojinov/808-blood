@@ -1,0 +1,15 @@
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const { instance } = await WebAssembly.instantiate(await readFile(new URL('../web/drum.wasm', import.meta.url)));
+const d = instance.exports;
+assert.equal(d.drum_toggle(0, 15), 32768);
+assert.equal(d.drum_toggle(32768, 15), 0);
+assert.equal(d.drum_toggle(1, 16), 1);
+assert.equal(d.drum_hit(32768, 15), 1);
+assert.equal(d.drum_hit(32768, 0), 0);
+assert.equal(d.drum_next(15, 16), 0);
+assert.equal(d.drum_next(7, 8), 0);
+assert.equal(d.drum_interval(120, 0, 0), 0.125);
+assert.ok(Math.abs(d.drum_interval(120, 0.5, 0)+d.drum_interval(120, 0.5, 1)-0.25)<1e-9);
+assert.equal(d.drum_gain(0.5, 1, 0.5), 0.75);
+console.log('Blood WASM sequencer checks passed');
