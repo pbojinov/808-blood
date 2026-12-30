@@ -1,0 +1,258 @@
+namespace studio
+
+extern service NativeAudio {
+    fn mode() -> u32 = "blood808_mode"
+    fn validate() -> u32 = "blood808_validate"
+    fn open() -> u32 = "blood808_open"
+    fn hit(voice: u32, level: f64, semitones: f64) -> u32 = "blood808_hit"
+    fn stop() = "blood808_stop"
+}
+
+const VOICES: [str; 16] = [
+    "Bass drum", "Snare", "Hand clap", "Closed hi-hat", "Open hi-hat",
+    "Low tom", "Mid tom", "High tom", "Low conga", "Mid conga", "High conga",
+    "Rim shot", "Claves", "Maracas", "Cowbell", "Cymbal",
+]
+
+@derive(Copy, Eq)
+enum Msg {
+    Play, Stop, Starter, Clear, Bank(u64), Length(u32), Tempo(f32), Swing(f32), Master(f32),
+    Hit(u64), Step { voice: u64, step: u32 }, Mute(u64), Solo(u64),
+    Level { voice: u64, value: f32 }, Pitch { voice: u64, value: f32 },
+}
+
+@derive(Copy)
+struct Pattern {
+    rows: [u32; 17] = [0u32; 17]
+    length: u32 = 16u32
+}
+
+@derive(Copy)
+struct State {
+    patterns: [Pattern; 4] = [Pattern {}; 4]
+    bank: u64 = 0u64
+    bpm: f32 = 120.0
+    swing: f32 = 0.0
+    master: f32 = 75.0
+    levels: [f32; 16] = [85.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0, 60.0]
+    pitch: [f32; 16] = [0.0; 16]
+    muted: [bool; 16] = [false; 16]
+    solo: [bool; 16] = [false; 16]
+    playing: bool = false
+    playhead: u32 = 16u32
+    next_step: u32 = 0u32
+    deadline: u64 = 0u64
+    audition: u64 = 16u64
+    stop_audio: bool = false
+    audio_ready: bool = true
+}
+
+fn starter(mut s: State) {
+    s.patterns[s.bank].rows = [0x1111u32, 0x1010u32, 0x1010u32, 0x5555u32, 0x4040u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0x0080u32, 0u32, 0u32, 0u32, 0u32, 0x1111u32]
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Play => {
+            if s.playing {
+                s.playing = false
+                s.playhead = 16u32
+                s.stop_audio = true
+            } else if s.audio_ready {
+                s.playing = true
+                s.next_step = 0u32
+                s.deadline = std.perf.now_ns()
+            }
+        }
+        .Stop => { s.playing = false; s.playhead = 16u32; s.stop_audio = true }
+        .Starter => starter(mut s)
+        .Clear => s.patterns[s.bank].rows = [0u32; 17]
+        .Bank(i) => { s.bank = i; s.next_step = s.next_step % s.patterns[i].length }
+        .Length(n) => { s.patterns[s.bank].length = n; s.next_step = s.next_step % n }
+        .Tempo(n) => s.bpm = n
+        .Swing(n) => s.swing = n
+        .Master(n) => s.master = n
+        .Hit(i) => s.audition = i
+        .Step { voice, step } => s.patterns[s.bank].rows[voice] = drum.toggle(s.patterns[s.bank].rows[voice], step)
+        .Mute(i) => s.muted[i] = !s.muted[i]
+        .Solo(i) => s.solo[i] = !s.solo[i]
+        .Level { voice, value } => s.levels[voice] = value
+        .Pitch { voice, value } => s.pitch[voice] = value
+    }
+    move cmds
+}
+
+fn hit_gain(s: State, voice: u64, accent: u32) -> f64 {
+    drum.gain(s.levels[voice].to_f64() / 100.0, accent, 0.45) * s.master.to_f64() / 100.0 * 0.55
+}
+
+fn audible(s: State, voice: u64) -> bool {
+    if s.muted[voice] { return false }
+    let solo = false
+    for selected in s.solo { if selected { solo = true } }
+    !solo || s.solo[voice]
+}
+
+fn hit_voice(s: State, voice: u64, accent: u32) needs { NativeAudio } {
+    let _ = NativeAudio.hit(voice.to_u32(), hit_gain(s, voice, accent), s.pitch[voice].to_f64())
+}
+
+fn service_audio(mut s: State) -> bool needs { NativeAudio } {
+    if s.stop_audio { NativeAudio.stop(); s.stop_audio = false }
+    if s.audition < 16u64 {
+        if s.audio_ready { hit_voice(s, s.audition, 0u32) }
+        s.audition = 16u64
+    }
+    if !s.playing { return false }
+    let now = std.perf.now_ns()
+    if now < s.deadline { return false }
+    let p = s.patterns[s.bank]
+    let current = s.next_step % p.length
+    let accent = drum.hit(p.rows[16], current)
+    // Open hats precede closed hats for simultaneous hits.
+    let order: [u64; 16] = [0u64, 1u64, 2u64, 4u64, 3u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64]
+    for voice in order {
+        if audible(s, voice) && drum.hit(p.rows[voice], current) == 1u32 { hit_voice(s, voice, accent) }
+    }
+    let duration = (drum.interval(s.bpm.to_f64(), s.swing.to_f64() / 100.0, current) * 1000000000.0).to_u64()
+    s.deadline = if now - s.deadline > duration { now + duration } else { s.deadline + duration }
+    s.playhead = current
+    s.next_step = drum.next(current, p.length)
+    true
+}
+
+fn control_style(mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(if active { 0xfb743au32 } else { 0x303536u32 }, 1.0))
+        color: .Some(ui.Color.from_rgb(if active { 0x141719u32 } else { 0xe6e3dau32 }, 1.0))
+        radius: 6.0
+        pad: ui.Insets.xy(10.0, 5.0)
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    })
+}
+
+fn control(mut v: ui.View<Msg>, key: str, label: str, active: bool, msg: Msg) {
+    let st = control_style(mut v, active)
+    v.button_styled(key, label, st, msg)
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x171a1bu32, 1.0)), pad: ui.Insets.all(20.0) })
+    let title = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xfb743au32, 1.0)), font: ui.Font.sized(33.0, ui.FACE_SEMIBOLD) })
+    let small = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xa4a6a0u32, 1.0)), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    let panel = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x212526u32, 1.0)), radius: 10.0, pad: ui.Insets.all(12.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
+        v.row("header", ui.Box.row(12.0)) { mut v =>
+            v.text("name", "808 / BLOOD", title)
+            v.space()
+            v.text("status", if !s.audio_ready { "Samples unavailable" } else if s.playing { "PLAYING" } else { "READY" }, small)
+        }
+        v.row("transport", ui.Box { gap: 12.0, align: .Center, style: panel }) { mut v =>
+            control(mut v, "play", if s.playing { "Pause" } else { "Play" }, true, .Play)
+            control(mut v, "stop", "Stop", false, .Stop)
+            v.text("bpm", "${s.bpm.to_u32()} BPM", small)
+            ui.kit.slider(mut v, "tempo", "Tempo", s.bpm, ui.kit.SliderSpec { min: 40.0, max: 240.0, step: 1.0, width: 110.0 }, .Dark, |n| .Tempo(n))
+            v.text("swing-label", "Swing ${s.swing.to_u32()}%", small)
+            ui.kit.slider(mut v, "swing", "Swing", s.swing, ui.kit.SliderSpec { min: 0.0, max: 75.0, step: 1.0, width: 85.0 }, .Dark, |n| .Swing(n))
+            v.text("master-label", "Master ${s.master.to_u32()}%", small)
+            ui.kit.slider(mut v, "master", "Master", s.master, ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 1.0, width: 85.0 }, .Dark, |n| .Master(n))
+        }
+        v.row("patterns", ui.Box { gap: 8.0, align: .Center, style: panel }) { mut v =>
+            for i in 0..4u64 { control(mut v, "bank${i}", "Pattern ${i + 1u64}", s.bank == i, .Bank(i)) }
+            v.space()
+            v.text("length", "Steps", small)
+            for n in [4u32, 8u32, 12u32, 16u32] { control(mut v, "length${n}", "${n}", s.patterns[s.bank].length == n, .Length(n)) }
+            control(mut v, "starter", "Starter beat", false, .Starter)
+            control(mut v, "clear", "Clear", false, .Clear)
+        }
+        v.scroll("sequencer", ui.Box { h: .Fill, gap: 4.0, style: panel }) { mut v =>
+            v.row("columns", ui.Box.row(4.0)) { mut v =>
+                v.text_box("instrument", "INSTRUMENT", .Fixed { pt: 108.0 }, .Hug, small)
+                v.text_box("mute", "M", .Fixed { pt: 27.0 }, .Hug, small)
+                v.text_box("solo", "S", .Fixed { pt: 27.0 }, .Hug, small)
+                v.text_box("level", "LEVEL", .Fixed { pt: 66.0 }, .Hug, small)
+                v.text_box("pitch", "TUNE", .Fixed { pt: 66.0 }, .Hug, small)
+                for j in 0..16u32 {
+                    v.text_box("head${j}", "${j + 1u32}", .Fixed { pt: 31.0 }, .Hug, small)
+                }
+            }
+            for i in 0..17u64 {
+                v.row_ix(i, ui.Box.row(4.0)) { mut v =>
+                    if i < 16u64 {
+                        let voice = control_style(mut v, false)
+                        v.button_box("voice", VOICES[i], .Fixed { pt: 108.0 }, .Fixed { pt: 25.0 }, voice, .Hit(i))
+                        let m = control_style(mut v, s.muted[i])
+                        v.button_box("mute", "M", .Fixed { pt: 27.0 }, .Fixed { pt: 25.0 }, m, .Mute(i))
+                        let solo = control_style(mut v, s.solo[i])
+                        v.button_box("solo", "S", .Fixed { pt: 27.0 }, .Fixed { pt: 25.0 }, solo, .Solo(i))
+                        ui.kit.slider(mut v, "level", "Level", s.levels[i], ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 1.0, width: 66.0 }, .Dark, |n| .Level { voice: i, value: n })
+                        ui.kit.slider(mut v, "pitch", "Tune", s.pitch[i], ui.kit.SliderSpec { min: -12.0, max: 12.0, step: 1.0, width: 66.0 }, .Dark, |n| .Pitch { voice: i, value: n })
+                    } else {
+                        v.text_box("accent", "Accent", .Fixed { pt: 310.0 }, .Hug, small)
+                    }
+                    for j in 0..16u32 {
+                        let selected = drum.hit(s.patterns[s.bank].rows[i], j) == 1u32
+                        let color = if !selected { 0x393e3eu32 } else if i == 16u64 { 0xf4d970u32 } else if j < 4u32 { 0xfb743au32 } else if j < 8u32 { 0xe5b65eu32 } else if j < 12u32 { 0xdc815du32 } else { 0xc7c8a5u32 }
+                        let st = v.style(ui.Style {
+                            bg: .Some(ui.Color.from_rgb(color, 1.0))
+                            radius: 4.0
+                            border_w: if s.playing && s.playhead == j { 2.0 } else { 1.0 }
+                            border: .Some(ui.Color.from_rgb(if s.playing && s.playhead == j { 0xffffffu32 } else { 0x575956u32 }, 1.0))
+                            opacity: if j >= s.patterns[s.bank].length { 0.4 } else { 1.0 }
+                            pad: ui.Insets.zero()
+                        })
+                        v.button_box("step${j}", if selected { "●" } else { "·" }, .Fixed { pt: 31.0 }, .Fixed { pt: 25.0 }, st, .Step { voice: i, step: j })
+                    }
+                }
+            }
+        }
+        v.text("footer", "Click a step to program  •  Click a voice to audition  •  CC0 samples / native macOS", small)
+    }
+}
+
+fn run_native(move s: State) -> u8 needs { NativeAudio, ui.WindowHost } {
+    let sh = ui.Window.open(1010.0, 805.0, "808 / BLOOD", .Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let w = ui.Scene.open<Msg>(1024u64, 1010.0, 805.0)
+    let ev: [ui.engine.HostEvent; 32] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 32]
+    let text = ui.OutlineText { advance: 8.0 }
+    let open = true
+    while open {
+        let kind = w.step_host_with(s, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        }
+        open = sh.poll_inputs_with(if s.playing { 5u64 } else { 16u64 }, mut ev, mut w, mut s, text, draw, on)
+        if service_audio(mut s) { w.invalidate() }
+    }
+    NativeAudio.stop()
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { NativeAudio } {
+        let mode = NativeAudio.mode()
+        if mode == 1u32 {
+            if NativeAudio.validate() != 16u32 { return 3u8 }
+            if drum.toggle(0u32, 15u32) != 32768u32 || drum.next(15u32, 16u32) != 0u32 { return 4u8 }
+            return 0u8
+        }
+        let s = State { audio_ready: if mode == 2u32 { true } else { NativeAudio.open() == 1u32 } }
+        if mode == 2u32 { starter(mut s) }
+        provide { ui.WindowHost } { run_native(move s) }
+    }
+}
+
+test "pattern edits and sequencing use shared core" {
+    let s = State {}
+    let _ = on(mut s, .Step { voice: 0u64, step: 15u32 }, ui.Cmds.new<Msg>())
+    assert drum.hit(s.patterns[0].rows[0], 15u32) == 1u32
+    let _ = on(mut s, .Bank(1u64), ui.Cmds.new<Msg>())
+    assert s.patterns[s.bank].rows[0] == 0u32
+    starter(mut s)
+    assert drum.hit(s.patterns[1].rows[0], 0u32) == 1u32
+    let _ = on(mut s, .Solo(1u64), ui.Cmds.new<Msg>())
+    assert !audible(s, 0u64)
+    assert audible(s, 1u64)
+}

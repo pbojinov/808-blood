@@ -1,39 +1,19 @@
 namespace drum
 
-/// A pattern row is a 16-bit mask, one bit per sixteenth note.
 @export("drum_toggle")
-pub fn toggle(mask: u32, step: u32) -> u32 {
-    if step >= 16u32 { return mask }
-    mask ^ (1u32 << step)
-}
+pub fn export_toggle(mask: u32, step: u32) -> u32 { toggle(mask, step) }
 
 @export("drum_hit")
-pub fn hit(mask: u32, step: u32) -> u32 {
-    if step >= 16u32 { return 0u32 }
-    (mask >> step) & 1u32
-}
+pub fn export_hit(mask: u32, step: u32) -> u32 { hit(mask, step) }
 
-/// Swing delays odd sixteenths while preserving the duration of each pair.
 @export("drum_interval")
-pub fn interval(bpm: f64, swing: f64, step: u32) -> f64 {
-    let tempo = if bpm < 40.0 { 40.0 } else if bpm > 240.0 { 240.0 } else { bpm }
-    let amount = if swing < 0.0 { 0.0 } else if swing > 0.75 { 0.75 } else { swing }
-    let base = 15.0 / tempo
-    if step % 2u32 == 0u32 { return base * (1.0 + amount) }
-    base * (1.0 - amount)
-}
+pub fn export_interval(bpm: f64, swing: f64, step: u32) -> f64 { interval(bpm, swing, step) }
 
 @export("drum_next")
-pub fn next(step: u32, length: u32) -> u32 {
-    if length == 0u32 || length > 16u32 { return 0u32 }
-    (step + 1u32) % length
-}
+pub fn export_next(step: u32, length: u32) -> u32 { next(step, length) }
 
 @export("drum_gain")
-pub fn gain(level: f64, accent: u32, accent_level: f64) -> f64 {
-    if accent == 1u32 { return level * (1.0 + accent_level) }
-    level
-}
+pub fn export_gain(level: f64, accent: u32, accent_level: f64) -> f64 { gain(level, accent, accent_level) }
 
 @export("drum_root")
 pub fn root(flag: u32) -> u32 {

@@ -1,3 +1,7 @@
 web/drum.wasm
 target/
 .blood/
+dist/
+native/src/shared_core.blood
+native/target/
+native/.blood/

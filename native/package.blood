@@ -1,0 +1,19 @@
+Package {
+    name: "blood808_native"
+    toolchain: "0.0.27"
+    src: "src"
+    entry: "studio.main"
+    caps: []
+    test_caps: []
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi {
+        symbols: ["blood808_*"]
+        macos: Link {
+            c_sources: ["host/audio.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["Foundation", "AVFoundation"]
+        }
+    }
+}

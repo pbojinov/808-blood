@@ -1,0 +1,39 @@
+name: Native Apple Silicon
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-native:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          uname -m
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.27
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build native app
+        run: ./scripts/build-native.sh
+      - name: Check architecture, bundle, shared logic and samples
+        run: |
+          file "dist/808 BLOOD.app/Contents/MacOS/808-blood"
+          codesign --verify --deep --strict "dist/808 BLOOD.app"
+          "dist/808 BLOOD.app/Contents/MacOS/808-blood" --self-test
+          cd native
+          blood test
+      - name: Render native GUI offscreen
+        run: |
+          "dist/808 BLOOD.app/Contents/MacOS/808-blood" --headless-render "$PWD/dist/native-preview.png" --frames 3
+          test -s dist/native-preview.png
+      - name: Archive app bundle
+        run: ditto -c -k --keepParent "dist/808 BLOOD.app" dist/808-blood-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 808-blood-macos-arm64
+          path: |
+            dist/808-blood-macos-arm64.zip
+            dist/native-preview.png
