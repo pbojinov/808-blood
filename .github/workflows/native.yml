@@ -9,6 +9,19 @@ concurrency:
   group: native-apple-silicon
   cancel-in-progress: true
 jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install compiler
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.27
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Check native Blood sources
+        run: |
+          cp src/core.blood native/src/shared_core.blood
+          cd native
+          blood check
   build-native:
     runs-on: macos-26
     timeout-minutes: 20
