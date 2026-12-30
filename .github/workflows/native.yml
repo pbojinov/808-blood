@@ -21,6 +21,7 @@ jobs:
         run: |
           cp src/core.blood native/src/shared_core.blood
           cd native
+          blood pkg lock
           blood check
   build-native:
     runs-on: macos-26
